@@ -1,3 +1,9 @@
+## 2026-11-26 - Chart sharing permissions
+
+- Report missing channel permissions privately and direct the user to a server admin. Use the thread-specific send permission for thread shares.
+- Keep the working private chart preview and controls when a public post is denied, including permission changes after the initial check. Do not change server permissions.
+- Cover the actual /chart collector with offline success, denial, permission-race, missing-evidence and rendering-error tests.
+
 ## 2026-11-10 - Tools Hub links
 
 - Use the working non-www website origin for every Tools Hub link and command embed URL. Keep the shared catalog paths and guild-specific feedback destinations unchanged.

@@ -32,6 +32,7 @@ import {
 } from '../services/user-command-shared-state'
 import { resolveUserStorageState } from '../services/user-storage-resolution'
 import { logger } from '../core/logger'
+import { chartSharePermissionMessage, chartSharePermissionStatus, isChartSharePermissionError } from './chart-share-permissions'
 
 const chartConfig = getBotConfig().commands.chart
 
@@ -189,7 +190,28 @@ export const chartCommand: CommandModule = {
             return
           }
 
+          const permissionStatus = await chartSharePermissionStatus(componentInteraction)
+          if (permissionStatus.missing?.length) {
+            await componentInteraction.reply({ content: chartSharePermissionMessage(permissionStatus), ephemeral: true })
+            return
+          }
+
           await safeDeferUpdate(componentInteraction)
+          // Public-send errors must not replace the user's working private preview.
+          const share = async (payload: Parameters<typeof channel.send>[0]) => {
+            try {
+              await channel.send(payload)
+            } catch (error) {
+              if (isChartSharePermissionError(error)) {
+                const currentPermissions = await chartSharePermissionStatus(componentInteraction, true)
+                await componentInteraction.followUp({ content: chartSharePermissionMessage(currentPermissions), ephemeral: true }).catch(() => {})
+                logger.warn('Chart share denied by channel permissions')
+              } else {
+                logger.error('Chart public share failed', error)
+                await componentInteraction.followUp({ content: 'Unable to post this chart in the channel. Your private preview is still available; try sharing again later.', ephemeral: true }).catch(() => {})
+              }
+            }
+          }
 
           const selectedPath = getChartPath(state.category!, state.subcategory!, state.item!)
           const renderResult = await renderChartAttachment(selectedPath, storageUserId, {
@@ -199,7 +221,7 @@ export const chartCommand: CommandModule = {
           if (isChartRenderSuccess(renderResult)) {
             const { attachment: rendered } = renderResult
             const attachment = new AttachmentBuilder(rendered.imageBuffer, { name: rendered.fileName })
-            await channel.send({
+            await share({
               embeds: [createRenderedChartEmbed(renderResult)],
               files: [attachment],
             })
@@ -207,13 +229,13 @@ export const chartCommand: CommandModule = {
           }
 
           if (isChartRenderError(renderResult)) {
-            await channel.send({
+            await share({
               embeds: [createChartRenderErrorEmbed(state, renderResult.message)],
             })
             return
           }
 
-          await channel.send({
+          await share({
             embeds: [createSelectionChartEmbed(state)],
           })
           return
