@@ -5,13 +5,17 @@ import {
 } from '@tmrxjd/platform/node';
 import {
   buildTrackerAiSupportingSharedChartCandidates,
+  getAllChartPaths,
   summarizeCanonicalToolDataset,
+  type SharedChartPath,
 } from '@tmrxjd/platform/tools';
 import type { UniversalCommandResponse } from './universal-command-schema';
 import { logger } from '../core/logger';
 import { loadTrackerAiKbArtifactBundle } from './trackerai-kb-artifact';
 import { runTrackerAiCloudAnswer } from './trackerai-cloud-ai';
 import { runDirectTrackerAiCalculatorCommand } from './trackerai-direct-calculator';
+import { answerCatalogCost } from './trackerai-catalog-cost';
+import { answerUltimateWeaponStoneCost } from './trackerai-uw-stone-cost';
 import { buildTrackerAiSupportingChartAttachment } from './trackerai-shared-chart';
 
 type RunTrackerAiAskCommandOptions = {
@@ -32,25 +36,18 @@ function createEmbedResponse(options: {
   relevantChartPathId?: string | null;
   attachments?: UniversalCommandResponse['attachments'];
 }): UniversalCommandResponse {
+  const description = options.description.length > 4096 ? options.description.slice(0, 4095) + '…' : options.description;
   return {
     command: 'ask',
     tier: options.tier || 'bot-local-kb',
-    answer: options.description,
+    answer: description,
     ui: {
       type: 'embed',
       title: 'TowerAI',
-      description: options.description,
+      description,
     },
     attachments: options.attachments,
   };
-}
-
-function buildUnsupportedRouteMessage(route: string): string {
-  if (route === 'tool_execution' || route === 'calculator_request' || route === 'hybrid') {
-    return 'Bot-side tools and calculators are not enabled yet. I can answer Tower knowledge-base questions directly right now.';
-  }
-
-  return 'Ask a specific Tower question and I can answer it directly.';
 }
 
 function buildDeterministicFallback(searchResult: TrackerAiNodeKbSearchResult): string {
@@ -64,18 +61,34 @@ function buildDeterministicFallback(searchResult: TrackerAiNodeKbSearchResult): 
     .join('\n\n');
 }
 
-function buildAugmentedKnowledgeContext(options: {
-  prompt: string;
-  knowledgeContext: string;
-}): string {
-  const baseContext = String(options.knowledgeContext || '').trim();
-  const candidates = buildTrackerAiSupportingSharedChartCandidates(
-    options.prompt,
-    '',
-    3,
-    baseContext,
-  );
 
+type SharedChartCandidate = ReturnType<typeof buildTrackerAiSupportingSharedChartCandidates>[number];
+
+function getGroundedChartCandidates(prompt: string, context: string, knowledgeOnly: boolean): SharedChartCandidate[] {
+  const requestedCategories: ReadonlyArray<[RegExp, readonly string[]]> = [
+    [/\b(?:ultimate weapons?|stones?|chronofield|chrono field|cf|black hole|bh|golden tower|gt|death wave|dw)\b/i, ['Ultimate Weapons']],
+    [/\b(?:labs?|research|cells)\b/i, ['Labs', 'Milestones']],
+    [/\b(?:cards?|mastery|masteries)\b/i, ['Cards', 'Masteries']],
+    [/\b(?:modules?|shards?|substats?)\b/i, ['Modules']],
+    [/\b(?:guilds?|guardians?)\b/i, ['Guilds']],
+    [/\b(?:vault|harmony tree|power tree)\b/i, ['Vault']],
+    [/\b(?:enemies|enemy|elites?)\b/i, ['Enemies']],
+    [/\b(?:bots?|medals?|gb)\b/i, ['Bots']],
+    [/\bmilestones?\b/i, ['Milestones']],
+  ];
+  const allowed = new Set(requestedCategories.flatMap(([pattern, categories]) => pattern.test(prompt) ? categories : []));
+  if (!knowledgeOnly && allowed.size === 0) return [];
+  const candidates = buildTrackerAiSupportingSharedChartCandidates(prompt, '', allowed.size ? getAllChartPaths().length : 3, context)
+    .filter(candidate => candidate.score > 0 && (!allowed.size || allowed.has(candidate.category)));
+  const weaponCost = /\b(?:stone costs?|costs? (?:in|of) stones?)\b/i.test(prompt) && /\b(?:chart|graph|plot)\b/i.test(prompt);
+  if (weaponCost) {
+    const exact = candidates.find(candidate => candidate.subcategory === 'Stone Costs' && candidate.score > 0);
+    if (exact) return [exact, ...candidates.filter(candidate => candidate !== exact)].slice(0, 3);
+  }
+  return candidates.slice(0, 3);
+}
+
+function buildAugmentedKnowledgeContext(baseContext: string, candidates: readonly SharedChartCandidate[]): string {
   if (candidates.length === 0) {
     return baseContext;
   }
@@ -131,6 +144,9 @@ export async function runTrackerAiAskCommand(options: RunTrackerAiAskCommandOpti
     });
   }
 
+  const catalogCost = answerCatalogCost(message) ?? answerUltimateWeaponStoneCost(message);
+  if (catalogCost) return catalogCost;
+
   const bundle = await loadTrackerAiKbArtifactBundle(false);
   const searchResult = await searchTrackerAiKnowledgeBase({
     bundle,
@@ -138,45 +154,38 @@ export async function runTrackerAiAskCommand(options: RunTrackerAiAskCommandOpti
     maxChunks: options.deepReasoning === true ? 8 : 6,
   });
 
-  if (searchResult.route !== 'knowledge_answer') {
-    if (searchResult.route === 'calculator_request') {
-      const directCalculatorResponse = await runDirectTrackerAiCalculatorCommand({
-        message,
-        userId: options.userId,
-      });
-      if (directCalculatorResponse) {
-        return directCalculatorResponse;
-      }
-    }
+  if (searchResult.route === 'calculator_request' || searchResult.route === 'hybrid') {
+    const direct = await runDirectTrackerAiCalculatorCommand({ message, userId: options.userId });
+    if (direct) return direct;
+  }
 
+  if (searchResult.route === 'clarification_needed') {
+    return createEmbedResponse({ description: 'Which Tower mechanic, upgrade, or tool do you want help with?' });
+  }
+
+  // The route describes the user's intent, not what the Discord bot is allowed to execute.
+  // An unmatched calculator/shortcut still gets a grounded read-only answer, never an invented calculation.
+  if (!searchResult.context?.trim() || searchResult.matches === 0) {
     return createEmbedResponse({
-      description: buildUnsupportedRouteMessage(searchResult.route),
-      artifactVersion: searchResult.artifactVersion,
-      embeddingModelId: searchResult.embeddingModelId,
-      route: searchResult.route,
-      matches: searchResult.matches,
+      description: 'I don’t have enough verified Tower data to answer that yet. Name the exact stat, tool, or mechanic and include any levels or values you want me to use.',
     });
   }
 
-  if (!searchResult.context || searchResult.matches === 0) {
-    return createEmbedResponse({
-      description: 'I could not find enough grounded context to answer that confidently.',
-      artifactVersion: searchResult.artifactVersion,
-      embeddingModelId: searchResult.embeddingModelId,
-      route: searchResult.route,
-      matches: searchResult.matches,
-    });
-  }
 
-  const supportingChart = await buildTrackerAiSupportingChartAttachment({
+  const knowledgeOnly = searchResult.route === 'knowledge_answer';
+  const candidates = getGroundedChartCandidates(message, searchResult.context, knowledgeOnly);
+  const selectedPath: SharedChartPath | undefined = knowledgeOnly ? undefined : candidates[0]?.path;
+  const wantsChart = knowledgeOnly || (selectedPath && /\b(?:chart|graph|plot)\b/i.test(message));
+  const supportingChart = wantsChart ? await buildTrackerAiSupportingChartAttachment({
     prompt: message,
     knowledgeContext: searchResult.context,
     userId: options.userId,
-  });
-  const augmentedKnowledgeContext = buildAugmentedKnowledgeContext({
-    prompt: message,
-    knowledgeContext: searchResult.context,
-  });
+    selectedPath,
+  }).catch(() => {
+    logger.warn('TowerAI supporting chart unavailable; continuing with the text answer.');
+    return null;
+  }) : null;
+  const augmentedKnowledgeContext = buildAugmentedKnowledgeContext(searchResult.context, candidates);
 
   try {
     const cloudResult = await runTrackerAiCloudAnswer({
@@ -204,7 +213,9 @@ export async function runTrackerAiAskCommand(options: RunTrackerAiAskCommandOpti
     });
 
     return createEmbedResponse({
-      description: buildDeterministicFallback(searchResult),
+      description: (searchResult.route === 'calculator_request' || searchResult.route === 'hybrid'
+        ? 'I couldn’t verify an exact calculation for this request. Here’s the relevant Tower reference:' + '\n\n'
+        : '') + buildDeterministicFallback(searchResult),
       artifactVersion: searchResult.artifactVersion,
       embeddingModelId: searchResult.embeddingModelId,
       route: searchResult.route,

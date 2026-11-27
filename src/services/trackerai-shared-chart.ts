@@ -25,8 +25,9 @@ export async function buildTrackerAiSupportingChartAttachment(options: {
   prompt: string
   knowledgeContext?: string
   userId?: string
+  selectedPath?: SharedChartPath
 }): Promise<TrackerAiSupportingChartAttachment | null> {
-  const path = resolveTrackerAiSupportingChartPath(options.prompt, options.knowledgeContext ?? '')
+  const path = options.selectedPath ?? resolveTrackerAiSupportingChartPath(options.prompt, options.knowledgeContext ?? '')
   if (!path) {
     return null
   }

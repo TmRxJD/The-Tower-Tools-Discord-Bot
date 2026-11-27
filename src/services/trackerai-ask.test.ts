@@ -38,6 +38,7 @@ describe('trackerai-ask', () => {
       syncedAtIso: '2026-03-18T00:00:00.000Z',
     });
     buildTrackerAiSupportingChartAttachment.mockResolvedValue(null);
+    runDirectTrackerAiCalculatorCommand.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -45,7 +46,7 @@ describe('trackerai-ask', () => {
     vi.restoreAllMocks();
   });
 
-  it('returns a narrow unsupported response for calculator-style routes', async () => {
+  it('asks for precise inputs when an unmatched calculator has no data', async () => {
     runDirectTrackerAiCalculatorCommand.mockResolvedValue(null);
     searchTrackerAiKnowledgeBase.mockResolvedValue({
       route: 'calculator_request',
@@ -58,11 +59,11 @@ describe('trackerai-ask', () => {
     });
 
     const result = await runTrackerAiAskCommand({
-      message: 'calculate black hole stone cost',
+      message: 'calculate an undocumented upgrade cost',
     });
 
     expect(result.tier).toBe('bot-local-kb');
-    expect(result.ui?.description).toContain('tools and calculators are not enabled yet');
+    expect(result.ui?.description).toContain('enough verified Tower data');
     expect(result.ui?.fields).toBeUndefined();
     expect(runDirectTrackerAiCalculatorCommand).toHaveBeenCalled();
     expect(runTrackerAiCloudAnswer).not.toHaveBeenCalled();
@@ -209,4 +210,79 @@ describe('trackerai-ask', () => {
     expect(String(cloudArgs?.knowledgeContext || '')).toContain('Primary row axis Level spans numeric values');
     expect(String(cloudArgs?.knowledgeContext || '')).toContain('Cooldown ranges from');
   });
+  it.each([
+    ['how much to max CF', '9,946 stones'],
+    ['how much to max Chrono Field', '9,946 stones'],
+    ['how much to max CF including UW+', '26,296 stones'],
+    ['how much to max CF+', '16,350 stones'],
+    ['CF cooldown cost from level 0 to level 1', '10 stones'],
+    ['how much to max Black Hole', '9,723 stones'],
+    ['how much to max CF duration lab', 'research hours'],
+    ['how much to max workshop attack speed', 'level 0 to 99'],
+    ['module shard cost from level 1 to level 10', '88 shards'],
+  ])('answers %s from catalog data without AI', async (message, expected) => {
+    const result = await runTrackerAiAskCommand({ message });
+    expect(result.tier).toBe('bot-direct-calculator');
+    expect(result.answer).toContain(expected);
+    expect(searchTrackerAiKnowledgeBase).not.toHaveBeenCalled();
+    expect(runTrackerAiCloudAnswer).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['calculator_request', 'calculate guardian costs', 'Name the guardian and stat.'],
+    ['hybrid', 'which mastery saves more cards and why', 'Name the two masteries.'],
+    ['tool_execution', 'show me the guild rewards tool', 'The Guild Box Rewards tool shows rewards.'],
+    ['knowledge_answer', 'how does tournament promotion work', 'The tournament tier determines the promotion cutoff.'],
+  ])('uses Tower data for %s instead of the disabled-tools response', async (route, message, answer) => {
+    runDirectTrackerAiCalculatorCommand.mockResolvedValue(null);
+    searchTrackerAiKnowledgeBase.mockResolvedValue({
+      route, context: '<kb>Verified Tower reference</kb>', matches: 1, chunks: [],
+    });
+    runTrackerAiCloudAnswer.mockResolvedValue({ text: answer });
+    const result = await runTrackerAiAskCommand({ message });
+    expect(runTrackerAiCloudAnswer).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: message, knowledgeContext: expect.stringContaining('Verified Tower reference'),
+    }));
+    expect(result.answer).toBe(answer);
+  });
+
+  it('does not send an ambiguous request to the cloud', async () => {
+    searchTrackerAiKnowledgeBase.mockResolvedValue({ route: 'clarification_needed', context: 'noise', matches: 1 });
+    const result = await runTrackerAiAskCommand({ message: 'tell me a cat joke' });
+    expect(result.answer).toContain('Which Tower mechanic');
+    expect(runTrackerAiCloudAnswer).not.toHaveBeenCalled();
+  });
+
+  it('keeps an answer when the optional chart fails and bounds the Discord embed', async () => {
+    searchTrackerAiKnowledgeBase.mockResolvedValue({ route: 'tool_execution', context: '<kb>Guild Box Rewards</kb>', matches: 1, chunks: [] });
+    buildTrackerAiSupportingChartAttachment.mockRejectedValue(new Error('render unavailable'));
+    runTrackerAiCloudAnswer.mockResolvedValue({ text: 'a'.repeat(5000) });
+    const result = await runTrackerAiAskCommand({ message: 'show guild box rewards chart' });
+    expect(buildTrackerAiSupportingChartAttachment).toHaveBeenCalled();
+    expect(result.ui?.description?.length).toBe(4096);
+    expect(result.attachments).toBeUndefined();
+  });
+
+  it('distinguishes a reference from a calculation when the provider is unavailable', async () => {
+    runDirectTrackerAiCalculatorCommand.mockResolvedValue(null);
+    searchTrackerAiKnowledgeBase.mockResolvedValue({
+      route: 'calculator_request', context: '<kb>Vault unlock rules</kb>', matches: 1,
+      chunks: [{ title: 'Vault', text: 'Select a node to see its requirements.' }],
+    });
+    runTrackerAiCloudAnswer.mockRejectedValue(new Error('cloud unavailable'));
+    const result = await runTrackerAiAskCommand({ message: 'calculate my vault path' });
+    expect(result.answer).toContain('couldn’t verify an exact calculation');
+    expect(result.answer).toContain('Select a node');
+  });
+  it('uses the stone-cost chart, not a CF+ speed or rotation chart', async () => {
+    searchTrackerAiKnowledgeBase.mockResolvedValue({
+      route: 'tool_execution', context: '<kb>Chrono Field</kb>', matches: 1, chunks: [],
+    });
+    runTrackerAiCloudAnswer.mockResolvedValue({ text: 'Chrono Field stone costs.' });
+    await runTrackerAiAskCommand({ message: 'show me the chrono field stone cost chart' });
+    expect(buildTrackerAiSupportingChartAttachment).toHaveBeenCalledWith(expect.objectContaining({
+      selectedPath: expect.objectContaining({ id: 'ultimate-weapons:stone-costs:chronofield' }),
+    }));
+  });
+
 });

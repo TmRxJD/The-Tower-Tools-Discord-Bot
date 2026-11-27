@@ -91,6 +91,7 @@ function buildSystemPrompt(knowledgeContext: string): string {
     'If the knowledge context is insufficient, say so plainly instead of inventing details.',
     'Prefer concise but complete answers in GitHub-flavored Markdown.',
     'Do not use Markdown tables.',
+    'Answer only about The Tower. If exact totals or required inputs are not verified by the supplied context, state what is missing and name the relevant tool or ask a focused question. Never make up a numeric result or claim to have executed a tool.',
     knowledgeContext
       ? `Local semantic context:\n${knowledgeContext}`
       : 'Local semantic context: none provided.',
