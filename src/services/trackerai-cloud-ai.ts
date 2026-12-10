@@ -105,9 +105,11 @@ async function executeCloudRequest(options: {
   prompt: string;
   knowledgeContext: string;
   deepReasoning?: boolean;
+  viaProxy?: boolean;
 }): Promise<TrackerAiCloudAnswerResult> {
   const response = await fetch(options.endpoint, {
     method: 'POST',
+    ...(options.viaProxy ? { redirect: 'error' as const } : {}),
     headers: {
       authorization: `Bearer ${options.apiKey}`,
       'content-type': 'application/json',
@@ -129,10 +131,10 @@ async function executeCloudRequest(options: {
             { role: 'system', content: buildSystemPrompt(options.knowledgeContext) },
             { role: 'user', content: options.prompt },
           ],
-          max_tokens: options.deepReasoning === true ? 2200 : 1400,
+          max_tokens: options.viaProxy ? (options.deepReasoning ? 6144 : 4096) : (options.deepReasoning === true ? 2200 : 1400),
           temperature: 0,
         }),
-    signal: AbortSignal.timeout(options.deepReasoning === true ? 240_000 : 150_000),
+    signal: AbortSignal.timeout(options.viaProxy ? 55_000 : (options.deepReasoning === true ? 240_000 : 150_000)),
   });
 
   const payload = await response.json().catch(() => null) as OpenAiChatCompletionResponse | null;
@@ -152,6 +154,17 @@ async function executeCloudRequest(options: {
 }
 
 export async function runTrackerAiCloudAnswer(options: TrackerAiCloudAnswerOptions): Promise<TrackerAiCloudAnswerResult> {
+  const proxyRoot = process.env.TOOLSBOT_TOWERAI_PROXY_URL?.trim();
+  if (proxyRoot) {
+    const url = new URL(proxyRoot);
+    const token = process.env.TOOLSBOT_TOWERAI_PROXY_TOKEN?.trim();
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !token || token.length < 32) {
+      throw new Error('ToolsBot TowerAI proxy is not configured correctly.');
+    }
+    url.pathname = `${url.pathname.replace(/\/+$/, '')}/openrouter/${options.deepReasoning ? 'deep' : 'routine'}`;
+    // The proxy owns context and capability selection; do not replay its chain locally.
+    return executeCloudRequest({ ...options, endpoint: url.toString(), apiKey: token, modelId: 'towerai-proxy', viaProxy: true });
+  }
   const endpoint = getCloudEndpoint();
   const apiKey = getCloudApiKey();
   const primaryModelId = getPrimaryModelId(options.deepReasoning);
