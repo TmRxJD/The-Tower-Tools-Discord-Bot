@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  thetowersdk: 0.14.2-dev.1
+
 patchedDependencies:
   '@tmrxjd/platform@0.2.4':
     hash: 9fcde61a3fc84b915b6baf17bdcba54ad6e7fb01a3febf6bfaf61fefdebe7d37
@@ -53,8 +56,8 @@ importers:
         specifier: ^5.1.7
         version: 5.1.7
       thetowersdk:
-        specifier: ^0.10.0
-        version: 0.10.1
+        specifier: 0.14.2-dev.1
+        version: 0.14.2-dev.1
       zod:
         specifier: ^4.3.6
         version: 4.3.6
@@ -903,7 +906,7 @@ packages:
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
   '@tmrxjd/platform@0.2.4':
-    resolution: {integrity: sha512-6HVQ6Tc1CRNff7FLikmSFu0FJkqyPgzzWV9hekwUSnq+aCHlMRP1K5iweyxJ94NLJKmdIUgKtT12Khu5s/C11A==, tarball: https://registry.npmjs.org/@tmrxjd/platform/-/platform-0.2.4.tgz}
+    resolution: {integrity: sha512-6HVQ6Tc1CRNff7FLikmSFu0FJkqyPgzzWV9hekwUSnq+aCHlMRP1K5iweyxJ94NLJKmdIUgKtT12Khu5s/C11A==}
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8
       '@huggingface/transformers': ^3.8.1
@@ -941,7 +944,7 @@ packages:
         optional: true
 
   '@tmrxjd/tracker-languages@0.1.23':
-    resolution: {integrity: sha512-UAcF0ZqMSeRysnmBfh1zqhgCdiYq19ag3187C1PJFcRyOuwPXMhLILq9lPEJTAJNrHZcbqbqR3+1bwzOswQGkg==, tarball: https://registry.npmjs.org/@tmrxjd/tracker-languages/-/tracker-languages-0.1.23.tgz}
+    resolution: {integrity: sha512-UAcF0ZqMSeRysnmBfh1zqhgCdiYq19ag3187C1PJFcRyOuwPXMhLILq9lPEJTAJNrHZcbqbqR3+1bwzOswQGkg==}
 
   '@tootallnate/once@1.1.2':
     resolution: {integrity: sha512-RbzJvlNzmRq5c3O09UipeuXno4tA1FE6ikOjxZK0tuxVv3412l64l5t1W5pj4+rJq9vpkm/kwiR07aZXnsKPxw==}
@@ -2509,14 +2512,8 @@ packages:
     resolution: {integrity: sha512-tOG/7GyXpFevhXVh8jOPJrmtRpOTsYqUIkVdVooZYJS/z8WhfQUX8RJILmeuJNinGAMSu1veBr4asSHFt5/hng==}
     engines: {node: '>=18'}
 
-  thetowersdk@0.10.1:
-    resolution: {integrity: sha512-eLpAvQFlHld+lyZKtkV54p1Musy3Uu9TpdbWWXQFExnuTTiH2YO8J2vHjxZkT7elmnflNHouz0icGqEa8cKnuQ==}
-    engines: {node: '>=20'}
-    deprecated: Superseded — please upgrade to thetowersdk@0.11.0 or later.
-    hasBin: true
-
-  thetowersdk@0.11.0:
-    resolution: {integrity: sha512-WT6cXWDangI0fkwdR1qL65OA6o/9vCJH0Vhgy+QlTlKl/6gNUg8aVaWZpp0SCMvj7yPknZ/zLPosMDWsQTzsKw==}
+  thetowersdk@0.14.2-dev.1:
+    resolution: {integrity: sha512-+kV8qqiGgwEQ3jbz9V2wYTnbDUp+k9DqbYxDLN+YINcERfmGpumlL3xq9YiIlVKtWGfn95RzdAkzO8cESFPB7Q==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -2796,6 +2793,9 @@ packages:
 
   zod@4.3.6:
     resolution: {integrity: sha512-rftlrkhHZOcjDwkGlnUtZZkvaPHCsDATp4pGpuOOMDaTdDDXF91wuVDJoWoPsKX/3YPQ5fHuF3STjcYyKr+Qhg==}
+
+  zod@4.6.7:
+    resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
 
 snapshots:
 
@@ -3413,7 +3413,7 @@ snapshots:
   '@tmrxjd/platform@0.2.4(patch_hash=9fcde61a3fc84b915b6baf17bdcba54ad6e7fb01a3febf6bfaf61fefdebe7d37)(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)':
     dependencies:
       '@tmrxjd/tracker-languages': 0.1.23
-      thetowersdk: 0.11.0
+      thetowersdk: 0.14.2-dev.1
       zod: 4.3.6
     optionalDependencies:
       '@gutenye/ocr-node': 1.4.8
@@ -5275,13 +5275,9 @@ snapshots:
       minizlib: 3.1.0
       yallist: 5.0.0
 
-  thetowersdk@0.10.1:
+  thetowersdk@0.14.2-dev.1:
     dependencies:
-      zod: 4.3.6
-
-  thetowersdk@0.11.0:
-    dependencies:
-      zod: 4.3.6
+      zod: 4.6.7
 
   tiny-emitter@2.1.0: {}
 
@@ -5516,3 +5512,5 @@ snapshots:
       commander: 14.0.3
 
   zod@4.3.6: {}
+
+  zod@4.6.7: {}
