@@ -7,16 +7,16 @@
  * comes from `thetowersdk` (computeEnemyWavePanel); this file only shapes it into
  * a chart table.
  */
-import { formatCompact } from '@tmrxjd/platform/tools'
 import {
   computeEnemyWavePanel,
   ENEMY_WAVE_TYPE_OPTIONS,
   type EnemyWaveEnemyType,
-  parseEnemySkipInputText,
 } from 'thetowersdk/mechanics'
 import {
   defaultEnemyStatsSharedState,
+  formatCompact,
   normalizeEnemyStatsSharedState,
+  parseEnemySkipInputText,
   type EnemyStatsSharedState,
 } from '@tmrxjd/platform/tools'
 
