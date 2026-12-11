@@ -36,12 +36,13 @@ it('keeps existing layouts and all controls, merging Share only at the five-row 
   expect(uw.components.at(-1).components.at(-1).disabled).toBe(false);
 });
 
-it('validates all 211 reachable selections including all 33 UW labs through the actual serializer', async () => {
+it('validates all 214 reachable selections including all 33 UW labs through the actual serializer', async () => {
   const s = await session(false);
   const categories = s.captures[0].body.components[0].components[0].options.map((o: any) => o.value);
   const violations: unknown[] = [];
   let selections = 0;
   let uwSelections = 0;
+  const labIds = new Set<string>();
   for (const category of categories) {
     await s.emit(ids.category, [category]);
     const types = category === 'ultimate weapon' ? s.captures.at(-1).body.components[1].components[0].options.map((o: any) => o.value) : [null];
@@ -50,6 +51,7 @@ it('validates all 211 reachable selections including all 33 UW labs through the 
       const row = type ? 2 : 1;
       const labs = s.captures.at(-1).body.components[row].components[0].options.map((o: any) => o.value).filter((v: string) => v !== 'none');
       for (const lab of labs) {
+        labIds.add(lab);
         await s.emit(ids.lab, [lab]);
         selections += 1;
         if (type) uwSelections += 1;
@@ -59,7 +61,11 @@ it('validates all 211 reachable selections including all 33 UW labs through the 
       }
     }
   }
-  expect({ categories: categories.length, selections, uwSelections }).toEqual({ categories: 12, selections: 211, uwSelections: 33 });
+  expect({ categories: categories.length, selections, uwSelections }).toEqual({ categories: 12, selections: 214, uwSelections: 33 });
+  for (const slot of ['cannon', 'armor', 'generator', 'core']) {
+    expect(labIds.has(`primary_module_bonus_${slot}`)).toBe(true);
+  }
+  expect(labIds.has('recharge_bastion')).toBe(false);
   expect(violations).toEqual([]);
 }, 30_000);
 
