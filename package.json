@@ -62,7 +62,7 @@
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
     "@napi-rs/canvas": "^0.1.97",
-    "@tmrxjd/platform": "0.2.4",
+    "@tmrxjd/platform": "0.2.7",
     "broadcast-channel": "7.3.0",
     "canvas": "^3.2.1",
     "dexie": "^4.3.0",
@@ -97,7 +97,7 @@
       "sqlite3"
     ],
     "patchedDependencies": {
-      "@tmrxjd/platform@0.2.4": "patches/@tmrxjd__platform@0.2.4.patch"
+      "@tmrxjd/platform@0.2.7": "patches/@tmrxjd__platform@0.2.7.patch"
     },
     "overrides": {
       "thetowersdk": "0.14.2-dev.1"

@@ -14,6 +14,13 @@ const weaponAliases: Readonly<Record<string, string>> = {
 const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 const has = (prompt: string, term: string) => ` ${prompt} `.includes(` ${normalize(term)} `);
 
+export function resolveNamedUltimateWeapon(message: string) {
+  const prompt = normalize(message);
+  const matches = getStaticUltimateWeaponsCatalog().filter(weapon => has(prompt, weapon.name)
+    || Object.entries(weaponAliases).some(([alias, name]) => name === weapon.name && has(prompt, alias)));
+  return matches.length === 1 ? matches[0] : null;
+}
+
 function respond(description: string): UniversalCommandResponse {
   return { command: 'ask', tier: 'bot-direct-calculator', answer: description,
     ui: { type: 'embed', title: 'TowerAI', description } };
@@ -25,11 +32,8 @@ export function answerUltimateWeaponStoneCost(message: string): UniversalCommand
   if (!/\b(cost|costs|stones?|max|maxed|maxing|how much)\b/.test(prompt) || /-\s*\d|\d[.,]\d/.test(message)) return null;
   if (/\b(labs?|coins?|medals?|sync|uptime|unlock|buy|purchase|worth|priority|chart|graph|plot)\b/.test(prompt)) return null;
 
-  const catalog = getStaticUltimateWeaponsCatalog();
-  const matches = catalog.filter(weapon => has(prompt, weapon.name)
-    || Object.entries(weaponAliases).some(([alias, name]) => name === weapon.name && has(prompt, alias)));
-  if (matches.length !== 1) return null;
-  const weapon = matches[0]!;
+  const weapon = resolveNamedUltimateWeapon(message);
+  if (!weapon) return null;
   const baseNames = new Set(['damage', 'duration', 'cooldown', 'quantity', 'angle', 'chance', 'multiplier', 'size', 'speed']);
   const normalizedStatPrompt = prompt.replace(/\b(speed reduction|slowdown|slow)\b/g, 'speed')
     .replace(/\b(cd|cool down)\b/g, 'cooldown').replace(/\bdmg\b/g, 'damage');

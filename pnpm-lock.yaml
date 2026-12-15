@@ -8,9 +8,9 @@ overrides:
   thetowersdk: 0.14.2-dev.1
 
 patchedDependencies:
-  '@tmrxjd/platform@0.2.4':
-    hash: 9fcde61a3fc84b915b6baf17bdcba54ad6e7fb01a3febf6bfaf61fefdebe7d37
-    path: patches/@tmrxjd__platform@0.2.4.patch
+  '@tmrxjd/platform@0.2.7':
+    hash: 9dc35e61516c726fa5502e938b25994c9c50216437bbc34419666ad71bc88a5b
+    path: patches/@tmrxjd__platform@0.2.7.patch
 
 importers:
 
@@ -23,8 +23,8 @@ importers:
         specifier: ^0.1.97
         version: 0.1.97
       '@tmrxjd/platform':
-        specifier: 0.2.4
-        version: 0.2.4(patch_hash=9fcde61a3fc84b915b6baf17bdcba54ad6e7fb01a3febf6bfaf61fefdebe7d37)(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)
+        specifier: 0.2.7
+        version: 0.2.7(patch_hash=9dc35e61516c726fa5502e938b25994c9c50216437bbc34419666ad71bc88a5b)(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)
       broadcast-channel:
         specifier: 7.3.0
         version: 7.3.0
@@ -905,8 +905,8 @@ packages:
   '@techstark/opencv-js@4.9.0-release.3':
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
-  '@tmrxjd/platform@0.2.4':
-    resolution: {integrity: sha512-6HVQ6Tc1CRNff7FLikmSFu0FJkqyPgzzWV9hekwUSnq+aCHlMRP1K5iweyxJ94NLJKmdIUgKtT12Khu5s/C11A==}
+  '@tmrxjd/platform@0.2.7':
+    resolution: {integrity: sha512-mB2vNHawAITBr/vwOvOTo7S8TxCTHklzeCk4nnb2St6LgkYaN4Hn56m3z4SIS9d9bO0e85Nm/vLn/vGBPT7UHw==, tarball: https://npm.pkg.github.com/download/@tmrxjd/platform/0.2.7/deda5f0299ce554b5e38820a24978c1e2bd27b4f}
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8
       '@huggingface/transformers': ^3.8.1
@@ -919,32 +919,9 @@ packages:
       sharp: ^0.34.1
       sqlite3: ^5.1.7
       typescript: ~5.8.3
-    peerDependenciesMeta:
-      '@gutenye/ocr-node':
-        optional: true
-      '@huggingface/transformers':
-        optional: true
-      '@vue/compiler-dom':
-        optional: true
-      '@vue/compiler-sfc':
-        optional: true
-      fake-indexeddb:
-        optional: true
-      hyperformula:
-        optional: true
-      indexeddb-js:
-        optional: true
-      magic-string:
-        optional: true
-      sharp:
-        optional: true
-      sqlite3:
-        optional: true
-      typescript:
-        optional: true
 
   '@tmrxjd/tracker-languages@0.1.23':
-    resolution: {integrity: sha512-UAcF0ZqMSeRysnmBfh1zqhgCdiYq19ag3187C1PJFcRyOuwPXMhLILq9lPEJTAJNrHZcbqbqR3+1bwzOswQGkg==}
+    resolution: {integrity: sha512-UAcF0ZqMSeRysnmBfh1zqhgCdiYq19ag3187C1PJFcRyOuwPXMhLILq9lPEJTAJNrHZcbqbqR3+1bwzOswQGkg==, tarball: https://npm.pkg.github.com/download/@tmrxjd/tracker-languages/0.1.23/c66b9fcf2a4f581eca6028ae2c4a6c0fa1e89e77}
 
   '@tootallnate/once@1.1.2':
     resolution: {integrity: sha512-RbzJvlNzmRq5c3O09UipeuXno4tA1FE6ikOjxZK0tuxVv3412l64l5t1W5pj4+rJq9vpkm/kwiR07aZXnsKPxw==}
@@ -2799,16 +2776,13 @@ packages:
 
 snapshots:
 
-  '@babel/helper-string-parser@7.27.1':
-    optional: true
+  '@babel/helper-string-parser@7.27.1': {}
 
-  '@babel/helper-validator-identifier@7.28.5':
-    optional: true
+  '@babel/helper-validator-identifier@7.28.5': {}
 
   '@babel/parser@7.29.2':
     dependencies:
       '@babel/types': 7.29.0
-    optional: true
 
   '@babel/runtime@7.28.6': {}
 
@@ -2818,7 +2792,6 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.27.1
       '@babel/helper-validator-identifier': 7.28.5
-    optional: true
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -3010,10 +2983,8 @@ snapshots:
       '@techstark/opencv-js': 4.9.0-release.3
       js-clipper: 1.0.1
       tiny-invariant: 1.3.3
-    optional: true
 
-  '@gutenye/ocr-models@1.4.2':
-    optional: true
+  '@gutenye/ocr-models@1.4.2': {}
 
   '@gutenye/ocr-node@1.4.8':
     dependencies:
@@ -3021,7 +2992,6 @@ snapshots:
       '@gutenye/ocr-models': 1.4.2
       onnxruntime-node: 1.24.3
       sharp: 0.33.5
-    optional: true
 
   '@huggingface/jinja@0.5.7': {}
 
@@ -3407,17 +3377,13 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@techstark/opencv-js@4.9.0-release.3':
-    optional: true
+  '@techstark/opencv-js@4.9.0-release.3': {}
 
-  '@tmrxjd/platform@0.2.4(patch_hash=9fcde61a3fc84b915b6baf17bdcba54ad6e7fb01a3febf6bfaf61fefdebe7d37)(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)':
+  '@tmrxjd/platform@0.2.7(patch_hash=9dc35e61516c726fa5502e938b25994c9c50216437bbc34419666ad71bc88a5b)(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)':
     dependencies:
-      '@tmrxjd/tracker-languages': 0.1.23
-      thetowersdk: 0.14.2-dev.1
-      zod: 4.3.6
-    optionalDependencies:
       '@gutenye/ocr-node': 1.4.8
       '@huggingface/transformers': 3.8.1
+      '@tmrxjd/tracker-languages': 0.1.23
       '@vue/compiler-dom': 3.5.32
       '@vue/compiler-sfc': 3.5.32
       fake-indexeddb: 6.2.5
@@ -3426,11 +3392,13 @@ snapshots:
       magic-string: 0.30.21
       sharp: 0.34.5
       sqlite3: 5.1.7
+      thetowersdk: 0.14.2-dev.1
       typescript: 5.9.3
+      zod: 4.6.7
 
   '@tmrxjd/tracker-languages@0.1.23':
     dependencies:
-      zod: 4.3.6
+      zod: 4.6.7
 
   '@tootallnate/once@1.1.2':
     optional: true
@@ -3656,13 +3624,11 @@ snapshots:
       entities: 7.0.1
       estree-walker: 2.0.2
       source-map-js: 1.2.1
-    optional: true
 
   '@vue/compiler-dom@3.5.32':
     dependencies:
       '@vue/compiler-core': 3.5.32
       '@vue/shared': 3.5.32
-    optional: true
 
   '@vue/compiler-sfc@3.5.32':
     dependencies:
@@ -3675,16 +3641,13 @@ snapshots:
       magic-string: 0.30.21
       postcss: 8.5.8
       source-map-js: 1.2.1
-    optional: true
 
   '@vue/compiler-ssr@3.5.32':
     dependencies:
       '@vue/compiler-dom': 3.5.32
       '@vue/shared': 3.5.32
-    optional: true
 
-  '@vue/shared@3.5.32':
-    optional: true
+  '@vue/shared@3.5.32': {}
 
   abbrev@1.1.1:
     optional: true
@@ -3699,8 +3662,7 @@ snapshots:
 
   acorn@8.16.0: {}
 
-  adm-zip@0.5.17:
-    optional: true
+  adm-zip@0.5.17: {}
 
   agent-base@6.0.2:
     dependencies:
@@ -3926,7 +3888,6 @@ snapshots:
     dependencies:
       color-name: 1.1.4
       simple-swizzle: 0.2.4
-    optional: true
 
   color-support@1.1.3:
     optional: true
@@ -3935,7 +3896,6 @@ snapshots:
     dependencies:
       color-convert: 2.0.1
       color-string: 1.9.1
-    optional: true
 
   commander@14.0.3:
     optional: true
@@ -4050,8 +4010,7 @@ snapshots:
     dependencies:
       once: 1.4.0
 
-  entities@7.0.1:
-    optional: true
+  entities@7.0.1: {}
 
   env-paths@2.2.1:
     optional: true
@@ -4170,8 +4129,7 @@ snapshots:
 
   estraverse@5.3.0: {}
 
-  estree-walker@2.0.2:
-    optional: true
+  estree-walker@2.0.2: {}
 
   estree-walker@3.0.3:
     dependencies:
@@ -4190,8 +4148,7 @@ snapshots:
 
   expect-type@1.3.0: {}
 
-  fake-indexeddb@6.2.5:
-    optional: true
+  fake-indexeddb@6.2.5: {}
 
   fast-deep-equal@3.1.3: {}
 
@@ -4458,8 +4415,7 @@ snapshots:
       call-bound: 1.0.4
       has-tostringtag: 1.0.2
 
-  is-arrayish@0.3.4:
-    optional: true
+  is-arrayish@0.3.4: {}
 
   is-binary-path@2.1.0:
     dependencies:
@@ -4525,8 +4481,7 @@ snapshots:
 
   js-base64@3.7.8: {}
 
-  js-clipper@1.0.1:
-    optional: true
+  js-clipper@1.0.1: {}
 
   js-yaml@4.1.1:
     dependencies:
@@ -4748,8 +4703,7 @@ snapshots:
 
   onnxruntime-common@1.22.0-dev.20250409-89f8206ba4: {}
 
-  onnxruntime-common@1.24.3:
-    optional: true
+  onnxruntime-common@1.24.3: {}
 
   onnxruntime-node@1.21.0:
     dependencies:
@@ -4762,7 +4716,6 @@ snapshots:
       adm-zip: 0.5.17
       global-agent: 3.0.0
       onnxruntime-common: 1.24.3
-    optional: true
 
   onnxruntime-web@1.22.0-dev.20250409-89f8206ba4:
     dependencies:
@@ -5086,7 +5039,6 @@ snapshots:
       '@img/sharp-wasm32': 0.33.5
       '@img/sharp-win32-ia32': 0.33.5
       '@img/sharp-win32-x64': 0.33.5
-    optional: true
 
   sharp@0.34.5:
     dependencies:
@@ -5155,7 +5107,6 @@ snapshots:
   simple-swizzle@0.2.4:
     dependencies:
       is-arrayish: 0.3.4
-    optional: true
 
   smart-buffer@4.2.0:
     optional: true
@@ -5281,8 +5232,7 @@ snapshots:
 
   tiny-emitter@2.1.0: {}
 
-  tiny-invariant@1.3.3:
-    optional: true
+  tiny-invariant@1.3.3: {}
 
   tinybench@2.9.0: {}
 

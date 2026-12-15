@@ -274,14 +274,19 @@ describe('trackerai-ask', () => {
     expect(result.answer).toContain('couldn’t verify an exact calculation');
     expect(result.answer).toContain('Select a node');
   });
-  it('uses the stone-cost chart, not a CF+ speed or rotation chart', async () => {
+  it.each([
+    ['chrono field', 'chronofield'],
+    ['cf', 'chronofield'],
+    ['the dome', 'the-dome'],
+    ['black hole', 'black-hole'],
+  ])('uses the stone-cost chart for %s rather than a generic cost match', async (weapon, pathId) => {
     searchTrackerAiKnowledgeBase.mockResolvedValue({
       route: 'tool_execution', context: '<kb>Chrono Field</kb>', matches: 1, chunks: [],
     });
     runTrackerAiCloudAnswer.mockResolvedValue({ text: 'Chrono Field stone costs.' });
-    await runTrackerAiAskCommand({ message: 'show me the chrono field stone cost chart' });
+    await runTrackerAiAskCommand({ message: 'show me the ' + weapon + ' stone cost chart' });
     expect(buildTrackerAiSupportingChartAttachment).toHaveBeenCalledWith(expect.objectContaining({
-      selectedPath: expect.objectContaining({ id: 'ultimate-weapons:stone-costs:chronofield' }),
+      selectedPath: expect.objectContaining({ id: 'ultimate-weapons:stone-costs:' + pathId }),
     }));
   });
 

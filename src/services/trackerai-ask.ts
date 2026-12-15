@@ -15,7 +15,7 @@ import { loadTrackerAiKbArtifactBundle } from './trackerai-kb-artifact';
 import { runTrackerAiCloudAnswer } from './trackerai-cloud-ai';
 import { runDirectTrackerAiCalculatorCommand } from './trackerai-direct-calculator';
 import { answerCatalogCost } from './trackerai-catalog-cost';
-import { answerUltimateWeaponStoneCost } from './trackerai-uw-stone-cost';
+import { answerUltimateWeaponStoneCost, resolveNamedUltimateWeapon } from './trackerai-uw-stone-cost';
 import { buildTrackerAiSupportingChartAttachment } from './trackerai-shared-chart';
 
 type RunTrackerAiAskCommandOptions = {
@@ -82,7 +82,10 @@ function getGroundedChartCandidates(prompt: string, context: string, knowledgeOn
     .filter(candidate => candidate.score > 0 && (!allowed.size || allowed.has(candidate.category)));
   const weaponCost = /\b(?:stone costs?|costs? (?:in|of) stones?)\b/i.test(prompt) && /\b(?:chart|graph|plot)\b/i.test(prompt);
   if (weaponCost) {
-    const exact = candidates.find(candidate => candidate.subcategory === 'Stone Costs' && candidate.score > 0);
+    const weapon = resolveNamedUltimateWeapon(prompt);
+    const itemKey = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const exact = candidates.find(candidate => candidate.subcategory === 'Stone Costs'
+      && (!weapon || itemKey(candidate.item) === itemKey(weapon.name)));
     if (exact) return [exact, ...candidates.filter(candidate => candidate !== exact)].slice(0, 3);
   }
   return candidates.slice(0, 3);
