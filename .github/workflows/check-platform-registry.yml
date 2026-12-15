@@ -1,0 +1,21 @@
+name: Check Platform registry access
+on:
+  push:
+    branches: ['platform-registry-check/**']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  read-package:
+    if: github.repository == 'TmRxJD/The-Tower-Tools-Discord-Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.20.0
+          registry-url: https://npm.pkg.github.com
+          scope: '@tmrxjd'
+      - name: Read existing Platform release with the ToolsBot runner token
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm view @tmrxjd/platform@0.2.6-dev.2 version --registry https://npm.pkg.github.com --json
