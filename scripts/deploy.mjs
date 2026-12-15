@@ -232,7 +232,7 @@ function checkPackageAccess() {
   }
 
   try {
-    const resolvedVersion = execSync('pnpm view @tmrxjd/platform@' + platformVersion + ' version --registry ' + platformRegistry + ' --json', {
+    const resolvedVersion = execSync('npm view @tmrxjd/platform@' + platformVersion + ' version --prefer-online --registry ' + platformRegistry + ' --@tmrxjd:registry=' + platformRegistry + ' --json', {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
       encoding: 'utf8',
