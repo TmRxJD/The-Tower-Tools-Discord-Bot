@@ -18,4 +18,4 @@ jobs:
       - name: Read existing Platform release with the ToolsBot runner token
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm view @tmrxjd/platform@0.2.6-dev.2 version --registry https://npm.pkg.github.com --json
+        run: npm view @tmrxjd/platform@0.2.7 version dist.integrity --registry https://npm.pkg.github.com --prefer-online --json
