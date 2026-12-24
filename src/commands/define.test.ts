@@ -5,7 +5,10 @@ import { defineMessageCommand } from './define-message';
 
 vi.mock('../services/idb', () => ({
   getToolsBotDb: () => ({
-    acronymOverrides: { toArray: async () => [{ key: 'it', expansion: 'Infinity Threshold', updatedAt: 1 }] },
+    acronymOverrides: { toArray: async () => [
+      { key: 'it', expansion: 'infinity threshold', updatedAt: 1 },
+      { key: 'tb', expansion: 'Thunder Bot or Tactical Barrage', updatedAt: 2 },
+    ] },
     acronymRemovals: { toArray: async () => [] },
   }),
 }));
@@ -25,13 +28,13 @@ describe.each([defineCommand, defineMessageCommand])('$data.name', command => {
   }
 
   it.each(['it', 'It', 'iT', 'BIT IT2 aIT ITs'])('leaves %s alone', async text => {
-    expect(await reply(text)).not.toContain('Infinity Threshold');
+    expect(await reply(text)).not.toContain('infinity threshold');
   });
 
   it('expands uppercase IT alone and inside punctuation or markdown', async () => {
-    expect(await reply('IT')).toContain('**Infinity Threshold**');
+    expect(await reply('IT')).toContain('**infinity threshold**');
     expect(await reply('(IT), _IT_ it It iT dW')).toContain(
-      '(**Infinity Threshold**), _**Infinity Threshold**_ it It iT **Death Wave**',
+      '(**infinity threshold**), _**infinity threshold**_ it It iT **Death Wave**',
     );
   });
 
@@ -39,7 +42,7 @@ describe.each([defineCommand, defineMessageCommand])('$data.name', command => {
     const both = '**Thunder Bot / Tactical Barrage**';
     expect(await reply('TB')).toContain(both);
     expect(await reply('it (tb), Tb IT TB2')).toContain(
-      `it (${both}), ${both} **Infinity Threshold** TB2`,
+      `it (${both}), ${both} **infinity threshold** TB2`,
     );
   });
 

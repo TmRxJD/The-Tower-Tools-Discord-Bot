@@ -33,3 +33,18 @@ it('merges the catalog with old and concurrent custom additions across reload, l
   expect(await expandManagedAcronymsInText('TB')).toEqual({ text: 'TB', changed: false });
   expect(await listManagedAcronyms()).not.toContainEqual(expect.objectContaining({ acronym: 'tb' }));
 });
+
+it('reads only the known combined TB wording as two meanings without rewriting the record', async () => {
+  const { getManagedAcronymPreview, expandManagedAcronymsInText } = await import('./acronym-registry');
+  const legacy = { key: 'tb', expansion: 'Thunder Bot or Tactical Barrage', updatedAt: 2, updatedByUserId: 'fixture' };
+  await db.acronymRemovals.delete('tb');
+  await db.acronymOverrides.put(legacy);
+  await db.acronymOverrides.put({ ...legacy, key: 'qzy' });
+  expect((await expandManagedAcronymsInText('tb qzy')).text).toBe(
+    '**Thunder Bot / Tactical Barrage** **Thunder Bot or Tactical Barrage**',
+  );
+  for (const value of ['Thunder Bot', 'Tactical Barrage', legacy.expansion]) {
+    expect(await getManagedAcronymPreview('add', 'TB', value)).toMatchObject({ duplicate: true });
+  }
+  expect(await db.acronymOverrides.get('tb')).toEqual(legacy);
+});

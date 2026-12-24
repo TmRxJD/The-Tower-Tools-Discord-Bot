@@ -1,4 +1,6 @@
-## Unreleased - Acronym definitions
+## 2026-12-24 - Acronym definitions
+
+- Recognize the combined “Thunder Bot or Tactical Barrage” entry once under TB while preserving the original record.
 
 - Expand Infinity Threshold only for uppercase IT. Show all distinct meanings in definitions and the acronym list, including Thunder Bot and Tactical Barrage for TB. Adding a meaning keeps prior entries. Removing an acronym removes all its meanings.
 
