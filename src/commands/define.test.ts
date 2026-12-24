@@ -35,6 +35,14 @@ describe.each([defineCommand, defineMessageCommand])('$data.name', command => {
     );
   });
 
+  it('shows both TB meanings once, alone and in a mixed message', async () => {
+    const both = '**Thunder Bot / Tactical Barrage**';
+    expect(await reply('TB')).toContain(both);
+    expect(await reply('it (tb), Tb IT TB2')).toContain(
+      `it (${both}), ${both} **Infinity Threshold** TB2`,
+    );
+  });
+
   it('preserves both pronouns while expanding the pasted message', async () => {
     const text = 'i have no idea i know only scout i have no idea what chips there are but it did more dmg then DW, PS and CL and ILM so it got me by surprise';
     expect(await reply(text)).toContain(

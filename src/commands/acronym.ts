@@ -88,13 +88,13 @@ function buildReviewEmbed(input: {
         : 'Confirm to apply this change immediately.'
     )
     .addFields(
-      { name: 'Action', value: input.action === SUBCOMMAND_ADD ? 'Add or update' : 'Remove', inline: true },
+      { name: 'Action', value: input.action === SUBCOMMAND_ADD ? 'Add meaning' : 'Remove', inline: true },
       { name: 'Acronym', value: input.acronym, inline: true },
     )
     .setTimestamp();
 
   if (input.existingExpansion) {
-    embed.addFields({ name: 'Current Expansion', value: input.existingExpansion, inline: false });
+    embed.addFields({ name: 'Current Expansion', value: input.existingExpansion.slice(0, 1024), inline: false });
   }
 
   if (input.nextExpansion) {
@@ -126,7 +126,7 @@ function buildHelpersRequestEmbed(input: {
     .setTimestamp();
 
   if (input.existingExpansion) {
-    embed.addFields({ name: 'Current Expansion', value: input.existingExpansion, inline: false });
+    embed.addFields({ name: 'Current Expansion', value: input.existingExpansion.slice(0, 1024), inline: false });
   }
 
   if (input.nextExpansion) {
@@ -194,11 +194,11 @@ export const acronymCommand: CommandModule = {
     .addSubcommand(subcommand =>
       subcommand
         .setName(SUBCOMMAND_ADD)
-        .setDescription('Add or update an acronym expansion')
+        .setDescription('Add a meaning without replacing existing meanings')
         .addStringOption(option =>
           option
             .setName(OPTION_ACRONYM)
-            .setDescription('Acronym to add or update')
+            .setDescription('Acronym to define')
             .setRequired(true)
         )
         .addStringOption(option =>
@@ -211,7 +211,7 @@ export const acronymCommand: CommandModule = {
     .addSubcommand(subcommand =>
       subcommand
         .setName(SUBCOMMAND_REMOVE)
-        .setDescription('Remove an acronym from the active list')
+        .setDescription('Remove an acronym and all of its meanings')
         .addStringOption(option =>
           option
             .setName(OPTION_ACRONYM)
@@ -252,7 +252,7 @@ export const acronymCommand: CommandModule = {
       return;
     }
 
-    if (action === SUBCOMMAND_ADD && preview.existingExpansion === preview.nextExpansion) {
+    if (action === SUBCOMMAND_ADD && preview.duplicate) {
       await interaction.reply({ content: `${preview.acronym} is already mapped to that expansion.`, ephemeral: true });
       return;
     }

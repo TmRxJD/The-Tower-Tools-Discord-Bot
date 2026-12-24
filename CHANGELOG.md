@@ -1,3 +1,7 @@
+## Unreleased - Acronym definitions
+
+- Expand Infinity Threshold only for uppercase IT. Show all distinct meanings in definitions and the acronym list, including Thunder Bot and Tactical Barrage for TB. Adding a meaning keeps prior entries. Removing an acronym removes all its meanings.
+
 ## 2026-11-26 - Chart sharing permissions
 
 - Report missing channel permissions privately and direct the user to a server admin. Use the thread-specific send permission for thread shares.

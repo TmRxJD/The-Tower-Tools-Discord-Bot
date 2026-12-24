@@ -117,6 +117,7 @@ export interface BattleConditionsSchedulerStateRecord {
 export interface AcronymOverrideRecord {
   key: string;
   expansion: string;
+  additionalExpansions?: string[];
   updatedAt: number;
   updatedByUserId?: string;
 }

@@ -15,6 +15,7 @@ export interface ManagedAcronymEntry {
 }
 
 export interface AcronymMutationPreview {
+  duplicate: boolean;
   action: AcronymProposalAction;
   acronym: string;
   existingExpansion: string | null;
@@ -36,10 +37,37 @@ export function normalizeExpansionValue(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
 }
 
-function getBaseAcronymMap(): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(trackerAiAcronyms).map(([key, expansion]) => [normalizeAcronymKey(key), String(expansion)]),
-  );
+// The pinned Platform catalog exposes one string per alias (TB is Thunder Bot).
+const additionalMeanings: Record<string, string[]> = { tb: ['Tactical Barrage'] };
+
+function appendMeaning(values: string[], raw: string): void {
+  const value = normalizeExpansionValue(raw);
+  if (value && !values.some(item => item.toLowerCase() === value.toLowerCase())) values.push(value);
+}
+
+function collectMeanings(
+  baseMap: Record<string, string>,
+  overrides: AcronymOverrideRecord[],
+  removals: AcronymRemovalRecord[],
+): Map<string, string[]> {
+  const meanings = new Map<string, string[]>();
+  function add(key: string, values: string[]) {
+    const alias = normalizeAcronymKey(key);
+    const current = meanings.get(alias) ?? [];
+    for (const value of values) appendMeaning(current, value);
+    if (current.length) meanings.set(alias, current);
+  }
+  for (const [key, value] of Object.entries(baseMap)) add(key, [value]);
+  for (const [key, values] of Object.entries(additionalMeanings)) {
+    if (meanings.has(key)) add(key, values);
+  }
+  for (const row of overrides) add(row.key, [row.expansion, ...row.additionalExpansions ?? []]);
+  for (const row of removals) meanings.delete(normalizeAcronymKey(row.key));
+  return meanings;
+}
+
+function formatMeanings(meanings: Map<string, string[]>): Record<string, string> {
+  return Object.fromEntries([...meanings].map(([key, values]) => [key, values.join(' / ')]));
 }
 
 export function mergeAcronymMaps(
@@ -47,17 +75,7 @@ export function mergeAcronymMaps(
   overrides: AcronymOverrideRecord[],
   removals: AcronymRemovalRecord[],
 ): Record<string, string> {
-  const merged = { ...baseMap };
-
-  for (const record of overrides) {
-    merged[normalizeAcronymKey(record.key)] = normalizeExpansionValue(record.expansion);
-  }
-
-  for (const record of removals) {
-    delete merged[normalizeAcronymKey(record.key)];
-  }
-
-  return merged;
+  return formatMeanings(collectMeanings(baseMap, overrides, removals));
 }
 
 export function expandAcronymsWithMap(text: string, acronymMap: Record<string, string>): AcronymExpansionResult {
@@ -101,10 +119,11 @@ async function getAcronymState() {
   ]);
 
   const overrideKeys = new Set(overrides.map(record => normalizeAcronymKey(record.key)));
-  const effectiveMap = mergeAcronymMaps(getBaseAcronymMap(), overrides, removals);
+  const meanings = collectMeanings(trackerAiAcronyms, overrides, removals);
 
   return {
-    effectiveMap,
+    meanings,
+    effectiveMap: formatMeanings(meanings),
     overrideKeys,
   };
 }
@@ -132,24 +151,35 @@ export async function getManagedAcronymPreview(
 ): Promise<AcronymMutationPreview> {
   const acronym = normalizeAcronymKey(rawAcronym);
   const nextExpansion = action === 'add' && rawExpansion ? normalizeExpansionValue(rawExpansion) : null;
-  const entries = await listManagedAcronyms();
-  const current = entries.find(entry => entry.acronym === acronym) ?? null;
+  const { meanings, overrideKeys } = await getAcronymState();
+  const current = meanings.get(acronym);
 
   return {
     action,
     acronym,
-    existingExpansion: current?.expansion ?? null,
+    existingExpansion: current?.join(' / ') ?? null,
+    duplicate: current?.some(value => value.toLowerCase() === nextExpansion?.toLowerCase()) ?? false,
     nextExpansion,
-    source: current?.source ?? null,
+    source: current ? (overrideKeys.has(acronym) ? 'custom' : 'base') : null,
   };
 }
 
-export async function applyAcronymMutation(input: {
+type AcronymMutation = {
   action: AcronymProposalAction;
   acronym: string;
   expansion?: string | null;
   actorUserId: string;
-}): Promise<void> {
+};
+
+// Both direct moderator edits and approvals share the same SQLite read/modify/write path.
+let mutationQueue = Promise.resolve();
+export function applyAcronymMutation(input: AcronymMutation): Promise<void> {
+  const pending = mutationQueue.then(() => persistMutation(input));
+  mutationQueue = pending.catch(() => undefined);
+  return pending;
+}
+
+async function persistMutation(input: AcronymMutation): Promise<void> {
   const db = getToolsBotDb();
   const normalizedKey = normalizeAcronymKey(input.acronym);
   const updatedAt = Date.now();
@@ -160,9 +190,13 @@ export async function applyAcronymMutation(input: {
       throw new Error('Acronym expansion is required for add actions.');
     }
 
+    const previous = await db.acronymOverrides.get(normalizedKey);
+    const values = previous ? [previous.expansion, ...(previous.additionalExpansions ?? [])] : [];
+    appendMeaning(values, normalizedExpansion);
     await db.acronymOverrides.put({
       key: normalizedKey,
-      expansion: normalizedExpansion,
+      expansion: values[0],
+      additionalExpansions: values.slice(1),
       updatedAt,
       updatedByUserId: input.actorUserId,
     });
