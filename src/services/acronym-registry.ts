@@ -22,7 +22,7 @@ export interface AcronymMutationPreview {
   source: 'base' | 'custom' | null;
 }
 
-const CASE_SENSITIVE_KEYS = new Set(['is', 'as']);
+const CASE_SENSITIVE_KEYS = new Set(['is', 'as', 'it']);
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
