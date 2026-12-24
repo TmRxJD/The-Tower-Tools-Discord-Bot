@@ -40,6 +40,15 @@ export function normalizeExpansionValue(value: string): string {
 // The pinned Platform catalog exposes one string per alias (TB is Thunder Bot).
 const additionalMeanings: Record<string, string[]> = { tb: ['Tactical Barrage'] };
 
+// One legacy TB override stored both catalog meanings as prose. Interpret just
+// that record at read time, keeping the stored wording and audit fields intact.
+function individualMeanings(key: string, value: string): string[] {
+  if (key === 'tb' && normalizeExpansionValue(value).toLowerCase() === 'thunder bot or tactical barrage') {
+    return ['Thunder Bot', 'Tactical Barrage'];
+  }
+  return [value];
+}
+
 function appendMeaning(values: string[], raw: string): void {
   const value = normalizeExpansionValue(raw);
   if (value && !values.some(item => item.toLowerCase() === value.toLowerCase())) values.push(value);
@@ -54,7 +63,9 @@ function collectMeanings(
   function add(key: string, values: string[]) {
     const alias = normalizeAcronymKey(key);
     const current = meanings.get(alias) ?? [];
-    for (const value of values) appendMeaning(current, value);
+    for (const value of values) {
+      for (const meaning of individualMeanings(alias, value)) appendMeaning(current, meaning);
+    }
     if (current.length) meanings.set(alias, current);
   }
   for (const [key, value] of Object.entries(baseMap)) add(key, [value]);
@@ -158,7 +169,8 @@ export async function getManagedAcronymPreview(
     action,
     acronym,
     existingExpansion: current?.join(' / ') ?? null,
-    duplicate: current?.some(value => value.toLowerCase() === nextExpansion?.toLowerCase()) ?? false,
+    duplicate: !!nextExpansion && individualMeanings(acronym, nextExpansion).every(meaning =>
+      current?.some(value => value.toLowerCase() === meaning.toLowerCase())),
     nextExpansion,
     source: current ? (overrideKeys.has(acronym) ? 'custom' : 'base') : null,
   };
