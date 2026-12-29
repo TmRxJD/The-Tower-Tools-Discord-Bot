@@ -46,7 +46,7 @@ export function installBuildStudioRuntime(input: {
       client, backend, allowedGuildId: config.guildId, applicationId: config.applicationId,
       siteBaseUrl: config.siteBaseUrl, reserve, ready,
     })
-    stopPolling = startBuildStudioJobPoller({ backend, handle, ready, onError: input.onError })
+    stopPolling = startBuildStudioJobPoller({ backend, applicationId: config.applicationId, handle, ready, onError: input.onError })
   }
   client.once(Events.ClientReady, start)
   return () => {

@@ -1,7 +1,7 @@
 import {
   BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioShareAssetUrl,
   buildStudioBotOwnerResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema,
-  type StudioPublicationBackend,
+  type BuildStudioCommand, type StudioPublicationBackend,
 } from '@tmrxjd/platform/tools/build-studio'
 
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10]
@@ -29,7 +29,7 @@ async function boundedBody(response: Response, limit: number): Promise<Buffer> {
 }
 
 export function createBuildStudioFunction(input: { functionUrl: string; token: string }, request = fetch) {
-  async function command(body: { action: string }, limit = BUILD_STUDIO_MAX_RESPONSE_BYTES): Promise<unknown> {
+  async function command(body: Extract<BuildStudioCommand, { action: `bot-${string}` }>, limit = BUILD_STUDIO_MAX_RESPONSE_BYTES): Promise<unknown> {
     const response = await request(input.functionUrl, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: 'Bearer ' + input.token, 'Content-Type': 'application/json' },
@@ -43,12 +43,10 @@ export function createBuildStudioFunction(input: { functionUrl: string; token: s
   return {
     command,
     async owner(discordUserId: string) {
-      const body = { action: 'bot-owner', discordUserId }
-      return buildStudioBotOwnerResponseSchema.parse(await command(body)).ownerId
+      return buildStudioBotOwnerResponseSchema.parse(await command({ action: 'bot-owner', discordUserId })).ownerId
     },
     async read(discordUserId: string, code: string) {
-      const body = { action: 'bot-read', discordUserId, code }
-      const { share } = buildStudioShareResponseSchema.parse(await command(body))
+      const { share } = buildStudioShareResponseSchema.parse(await command({ action: 'bot-read', discordUserId, code }))
       if (share.code !== code || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
       return share
     },
@@ -67,16 +65,15 @@ export function createBuildStudioFunction(input: { functionUrl: string; token: s
     backendForOwner(discordUserId: string): StudioPublicationBackend {
       return {
         async reserve(snapshot) {
-          const body = { action: 'bot-reserve', discordUserId, snapshot }
-          return buildStudioReservationResponseSchema.parse(await command(body))
+          return buildStudioReservationResponseSchema.parse(await command({ action: 'bot-reserve', discordUserId, snapshot }))
         },
         async finalize(code, png) {
-          const body = { action: 'bot-finalize', discordUserId, code, png: png && Buffer.from(png).toString('base64') }
-          return buildStudioShareResponseSchema.parse(await command(body)).share
+          return buildStudioShareResponseSchema.parse(await command({
+            action: 'bot-finalize', discordUserId, code, png: png && Buffer.from(png).toString('base64'),
+          })).share
         },
         async discard(code) {
-          const body = { action: 'bot-discard', discordUserId, code }
-          await command(body)
+          await command({ action: 'bot-discard', discordUserId, code })
         },
       }
     },

@@ -67,6 +67,7 @@ export function createBuildStudioJobHandler(input: {
 
 export function startBuildStudioJobPoller(input: {
   backend: BuildStudioFunction
+  applicationId: string
   handle: ReturnType<typeof createBuildStudioJobHandler>
   ready: () => boolean
   onError: () => void
@@ -79,12 +80,11 @@ export function startBuildStudioJobPoller(input: {
   async function poll() {
     try {
       if (!input.ready()) return
-      const jobs = studioDiscordJobsResponseSchema.parse(await input.backend.command({ action: 'bot-jobs' })).jobs
+      const jobs = studioDiscordJobsResponseSchema.parse(await input.backend.command({ action: 'bot-jobs', applicationId: input.applicationId })).jobs
       for (const job of jobs) {
         if (stopped || !input.ready()) break
         const result = await input.handle(job).catch((): StudioDiscordResult => ({ status: 'error', error: 'unavailable' }))
-        const body = { action: 'bot-job-result', id: job.id, result: studioDiscordResultSchema.parse(result) }
-        await input.backend.command(body)
+        await input.backend.command({ action: 'bot-job-result', id: job.id, result: studioDiscordResultSchema.parse(result) })
       }
       failures = 0
     } catch {

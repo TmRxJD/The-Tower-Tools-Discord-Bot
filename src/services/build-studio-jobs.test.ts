@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { ChannelType, Events, PermissionFlagsBits, PermissionsBitField, type Client } from 'discord.js'
 import { getLabResearchCatalog } from 'thetowersdk/data'
-import { createStudioDraft, previewBuildStudioToolExport, type StudioDiscordJob } from '@tmrxjd/platform/tools/build-studio'
+import { buildStudioCommandSchema, createStudioDraft, previewBuildStudioToolExport, type StudioDiscordJob } from '@tmrxjd/platform/tools/build-studio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBuildStudioFunction } from './build-studio-function'
 import { createBuildStudioJobHandler, startBuildStudioJobPoller } from './build-studio-jobs'
@@ -32,14 +32,18 @@ function harness() {
   let active = true, linked = owner, allowed = true, privateAccess = true
   const transport = vi.fn(async (_url: string | URL | Request, options?: RequestInit) => {
     if (!options?.body) return new Response(png, { headers: { 'Content-Type': 'image/png' } })
-    const command = JSON.parse(String(options.body))
+    const command = buildStudioCommandSchema.parse(JSON.parse(String(options.body)))
     expect(options.headers).toMatchObject({ Authorization: 'Bearer fixture-token' })
     if (command.action === 'bot-owner') return Response.json({ ownerId: linked })
     if (command.action === 'bot-read') {
       expect(command).toEqual({ action: 'bot-read', code, discordUserId })
       return active ? Response.json({ share }) : new Response(null, { status: 404 })
     }
-    return command.action === 'bot-jobs' ? Response.json({ jobs: [job] }) : Response.json({})
+    if (command.action === 'bot-jobs') {
+      expect(command).toEqual({ action: 'bot-jobs', applicationId })
+      return Response.json({ jobs: [job] })
+    }
+    return Response.json({})
   })
   const backend = createBuildStudioFunction(config, transport)
   const guild = {
@@ -134,7 +138,7 @@ describe('outbound Build Studio delivery', () => {
       await new Promise<void>(resolve => { complete = resolve })
       return { status: 'sent' } as const
     })
-    const stop = startBuildStudioJobPoller({ backend: h.backend, handle, ready: () => ready, onError: vi.fn(), intervalMs: 100 })
+    const stop = startBuildStudioJobPoller({ backend: h.backend, applicationId, handle, ready: () => ready, onError: vi.fn(), intervalMs: 100 })
     expect(h.transport).not.toHaveBeenCalled()
     ready = true
     await vi.advanceTimersByTimeAsync(100)
