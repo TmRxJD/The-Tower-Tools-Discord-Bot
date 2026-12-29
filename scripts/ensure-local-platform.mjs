@@ -9,9 +9,11 @@ const installedPath = resolve(repoRoot, 'node_modules', '@tmrxjd', 'platform')
 const localPlatformPath = resolve(repoRoot, '..', '..', 'TrackerWebsite', 'the-tower-run-tracker', 'packages', 'platform')
 const localPlatformDistPath = resolve(localPlatformPath, 'dist', 'tools', 'index.d.ts')
 const modeFilePath = resolve(repoRoot, '.platform-mode')
+const platformSpecifier = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8')).dependencies?.['@tmrxjd/platform'] ?? ''
+const archiveVersion = /^file:artifacts\/tmrxjd-platform-(.+)\.tgz$/.exec(platformSpecifier)?.[1]
 const mode = resolveMode()
 const isCi = process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true'
-const shouldUseLocal = mode === 'local' && !isCi && existsSync(localPlatformPath)
+const shouldUseLocal = !archiveVersion && mode === 'local' && !isCi && existsSync(localPlatformPath)
 
 function resolveDeploymentMode() {
   const deploymentMode = (process.env.DEPLOYMENT_MODE ?? process.env.NODE_ENV ?? '').trim().toLowerCase()
@@ -107,6 +109,13 @@ function linkLocalPlatform() {
 }
 
 function ensurePublishedPlatform() {
+  if (archiveVersion) {
+    const manifest = resolve(installedPath, 'package.json')
+    const installed = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')).version : undefined
+    if (installed !== archiveVersion || isSymlinkToLocalPlatform()) throw new Error('Install the exact pinned Platform archive before starting ToolsBot.')
+    process.stdout.write('[platform] pinned local archive active\n')
+    return
+  }
   if (shouldUseLocal) {
     process.stdout.write('[platform] using local package resolution\n')
     return
@@ -146,6 +155,7 @@ function useRegistry() {
 }
 
 function useLocal() {
+  if (archiveVersion) throw new Error('The package manifest pins a Platform archive. Change that explicit pin before selecting a source checkout.')
   setMode('local')
   linkLocalPlatform()
 }

@@ -97,7 +97,8 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   }))
   const dependencies: BuildCommandRuntime = {
     sdkVersion: '0.14.2-dev.1', siteBaseUrl: 'https://fixture.example',
-    latest: vi.fn(async () => latest), readUpload: vi.fn(async () => exportWithDamage(20)), prepare: async snapshot => snapshot, render, reserveDelivery,
+    latest: vi.fn(async () => latest), readUpload: vi.fn(async () => exportWithDamage(20)),
+    prepare: async snapshot => ({ ...snapshot,layout:{ ...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({tileId,x:0,y:index*114,width:1000,height:100})) } }), render, reserveDelivery,
     backendForOwner: vi.fn(() => ({
       reserve: async (value: BuildStudioSnapshot) => { snapshot = value; return { code } }, finalize, discard,
     })),
@@ -155,7 +156,9 @@ describe('/build command', () => {
     const prepare = vi.fn(client.prepare)
     const h = await harness(false,{prepare,render})
     await h.click(h.componentId('preview'))
-    const snapshot = await prepare.mock.results.at(-1)!.value
+    const snapshot = render.mock.calls[0][0]
+    expect(snapshot.boards?.[0].name).toBeTruthy()
+    await expect(render.mock.results[0].value).resolves.toEqual(expect.any(Array))
     const image = h.edits.at(-1)?.files?.[0].attachment
     expect(Buffer.isBuffer(image)).toBe(true)
     expect((image as Buffer).length).toBeGreaterThan(1000)

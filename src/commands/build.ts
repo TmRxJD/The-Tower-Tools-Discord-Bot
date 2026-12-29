@@ -12,6 +12,7 @@ const TTL = 10 * 60_000
 const domains = { cards: 'Cards', modules: 'Modules', workshop: 'Workshop', bots: 'Bots' }
 const data = new SlashCommandBuilder().setName('build').setDescription('Create a build collage')
   .addAttachmentOption(option => option.setName('export').setDescription('Official tool_export.json'))
+  .addStringOption(option => option.setName('name').setDescription('Build name').setMinLength(1).setMaxLength(48))
 
 export interface BuildCommandRuntime {
   sdkVersion: string
@@ -56,6 +57,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         return
       }
       const draft = platform.createStudioDraft({ ...source, sdkVersion: dependencies.sdkVersion })
+      const requestedName = interaction.options.getString?.('name')
+      if (requestedName) draft.setTitle(requestedName)
       const client = interaction.client as ToolsBotClient
       const registry = client.scopedInteractionSessions
       const sessionId = randomUUID()
@@ -228,7 +231,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             includeImages = action === 'preview'
             if (!draft.cards().some(card => card.selected)) note = 'Choose at least one card.'
             else {
-              const frozen = await dependencies.prepare(draft.snapshot())
+              const measured = await dependencies.prepare(draft.snapshot())
+              const frozen = platform.freezeStudioDraftTitle(measured, draft.title())
               state.preview = await publication.preview(ownerId, frozen)
               show('preview')
             }
