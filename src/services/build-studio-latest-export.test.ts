@@ -24,7 +24,7 @@ function harness(value: unknown = backup) {
 describe('retained official build export', () => {
   it('checks fresh Discord identity, owner-only envelope, integrity, and exact bytes', async () => {
     const { load, resolveOwner, getDocument } = harness()
-    expect(await load(discordId)).toEqual(bytes)
+    expect(Buffer.from((await load(discordId))!)).toEqual(bytes)
     expect(resolveOwner.mock.calls).toEqual([[discordId], [discordId]])
     expect(getDocument.mock.calls).toEqual([[owner]])
   })

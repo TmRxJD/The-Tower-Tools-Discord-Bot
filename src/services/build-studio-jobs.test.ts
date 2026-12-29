@@ -24,6 +24,7 @@ function harness() {
   research[damage.index] = 12
   const source = previewBuildStudioToolExport(Buffer.from(JSON.stringify({ VersionNumber: 1330, ResearchLevel: research })))
   const snapshot = createStudioDraft({ ...source, sdkVersion: config.sdkVersion }).snapshot()
+  snapshot.layout.background = { image: { id: 'a'.repeat(64), width: 1, height: 1 }, fit: 'cover', dim: 0.5, x: 0.5, y: 0.5 }
   const share = { code, snapshot, pngAvailable: true, publishedAt: new Date().toISOString(), expiresAt: end() }
   const job: StudioDiscordJob = {
     id: randomUUID(), ownerId: owner, discordUserId, applicationId, createdAt: new Date().toISOString(), expiresAt: end(),
@@ -85,7 +86,7 @@ function harness() {
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('outbound Build Studio delivery', () => {
-  it('sends the exact saved cover once, with an enforced nonce and canonical reopen URL', async () => {
+  it('sends an already published artwork cover exactly once without preparing media again', async () => {
     const h = harness()
     expect(await h.handle(h.job)).toEqual({ status: 'sent' })
     expect(await h.handle({ ...h.job, id: randomUUID() })).toEqual({ status: 'duplicate' })

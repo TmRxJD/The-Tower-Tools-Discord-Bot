@@ -53,7 +53,7 @@ export function createBuildStudioJobHandler(input: {
     // so finalization rechecks its ownership and liveness and never writes it again.
     const session = createStudioPublicationSession({
       ownerId: job.discordUserId, sessionId: job.id, expiresAt: expires, now,
-      backend: { reserve: async () => ({ code: share.code }), finalize: read, discard: async () => {} },
+      backend: { reserve: async () => ({ code: share.code }), prepareArtwork: async () => { await read() }, finalize: read, discard: async () => {} },
       render: async snapshot => share.pngAvailable ? [{
         boardId: studioPublicationCoverBoardId(snapshot),
         png: await input.backend.cover(share.code),
