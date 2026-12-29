@@ -3,6 +3,7 @@ import {
   buildStudioBotOwnerResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema,
   type BuildStudioCommand, type StudioPublicationBackend,
 } from '@tmrxjd/platform/tools/build-studio'
+import { studioSelectedArtwork, type StudioArtworkBytes } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
 
 const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10]
 
@@ -62,8 +63,16 @@ export function createBuildStudioFunction(input: { functionUrl: string; token: s
       if (!pngSignature.every((value, index) => png[index] === value)) throw new Error('Invalid build cover.')
       return png
     },
-    backendForOwner(discordUserId: string): StudioPublicationBackend {
+    backendForOwner(discordUserId: string, artwork: StudioArtworkBytes[] = []): StudioPublicationBackend {
       return {
+        async prepareArtwork(code,snapshot) {
+          for(const image of studioSelectedArtwork(snapshot)) {
+            const entry=artwork.find(candidate=>candidate.image.id===image.id)
+            if(!entry)throw new Error('Selected board artwork is unavailable.')
+            const result=await command({action:'bot-artwork',discordUserId,code,image,png:Buffer.from(entry.png).toString('base64')})
+            if(!result||typeof result!=='object'||!('attached' in result)||result.attached!==true)throw new Error('Board artwork could not be saved.')
+          }
+        },
         async reserve(snapshot) {
           return buildStudioReservationResponseSchema.parse(await command({ action: 'bot-reserve', discordUserId, snapshot }))
         },

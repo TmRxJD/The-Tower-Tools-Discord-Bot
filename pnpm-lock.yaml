@@ -19,8 +19,8 @@ importers:
         specifier: ^0.1.97
         version: 0.1.97
       '@tmrxjd/platform':
-        specifier: file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.1.tgz
-        version: file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.1.tgz(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)
+        specifier: file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.8.tgz
+        version: file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.8.tgz(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)
       '@tmrxjd/tracker-languages':
         specifier: file:artifacts/tmrxjd-tracker-languages-0.1.23.tgz
         version: file:artifacts/tmrxjd-tracker-languages-0.1.23.tgz
@@ -904,9 +904,9 @@ packages:
   '@techstark/opencv-js@4.9.0-release.3':
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
-  '@tmrxjd/platform@file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.1.tgz':
-    resolution: {integrity: sha512-olfAX22xwDyng+15c2TJcB7V20bwWbCDHPkRo0SxxXbvaGcoHQv2gnWk8UkvLP+OCDlS0A+eW6HunQVNev5iAQ==, tarball: file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.1.tgz}
-    version: 0.2.9-buildstudio.20261229.1
+  '@tmrxjd/platform@file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.8.tgz':
+    resolution: {integrity: sha512-HVdUxzpWW59rRZ4e68EP8ht4blVI3wJryaYs5Rzp7hHETJtHV9DFGk8BoswSghvC/JIoxCveijr8pbntB7CyYg==, tarball: file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.8.tgz}
+    version: 0.2.9-buildstudio.20261229.8
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8
       '@huggingface/transformers': ^3.8.1
@@ -3412,7 +3412,7 @@ snapshots:
   '@techstark/opencv-js@4.9.0-release.3':
     optional: true
 
-  '@tmrxjd/platform@file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.1.tgz(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)':
+  '@tmrxjd/platform@file:artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.8.tgz(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)':
     dependencies:
       '@tmrxjd/tracker-languages': file:artifacts/tmrxjd-tracker-languages-0.1.23.tgz
       thetowersdk: file:artifacts/thetowersdk-0.14.2-buildstudio.20261229.tgz

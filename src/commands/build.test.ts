@@ -30,7 +30,7 @@ function exportWithDamage(level: number) {
   return Buffer.from(JSON.stringify({ VersionNumber: 30, ResearchLevel: research, PlayerId: 'private-canary' }))
 }
 
-async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>) {
+async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>, options: Record<string,string> = {}) {
   const registry = new ScopedInteractionSessionRegistry()
   let update: (interaction: MessageComponentInteraction) => Promise<void> = async () => {}
   let end = (_collected: unknown, _reason: string) => {}
@@ -83,7 +83,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   const edits: Payload[] = []
   const deferReply = vi.fn(async () => {})
   const interaction = {
-    user: { id: owner }, options: { getAttachment: () => upload ? { name: 'tool_export.json' } : null }, guildId, channelId, client,
+    user: { id: owner }, options: { getAttachment: () => upload ? { name: 'tool_export.json' } : null, getString: (name:string) => options[name]??null }, guildId, channelId, client,
     deferReply, editReply: vi.fn(async (payload: Payload) => { edits.push(payload) }),
     fetchReply: async () => message,
   }
@@ -100,7 +100,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     latest: vi.fn(async () => latest), readUpload: vi.fn(async () => exportWithDamage(20)),
     prepare: async snapshot => ({ ...snapshot,layout:{ ...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({tileId,x:0,y:index*114,width:1000,height:100})) } }), render, reserveDelivery,
     backendForOwner: vi.fn(() => ({
-      reserve: async (value: BuildStudioSnapshot) => { snapshot = value; return { code } }, finalize, discard,
+      reserve: async (value: BuildStudioSnapshot) => { snapshot = value; return { code } }, finalize, discard, prepareArtwork: async()=>{},
     })),
     ...overrides,
   }
@@ -154,16 +154,19 @@ describe('/build command', () => {
     const client = loadCanonicalClient({ renderModule: fixtureRenderer!, renderOrigin: fixtureOrigin!, renderAssetPath: fixtureAsset! })
     const render = vi.fn(client.render)
     const prepare = vi.fn(client.prepare)
-    const h = await harness(false,{prepare,render})
+    const artwork=await client.gameBackground!('arcade')
+    const h = await harness(false,{prepare,render,gameBackground:async()=>artwork},{style:'glass',background:'arcade'})
     await h.click(h.componentId('preview'))
     const snapshot = render.mock.calls[0][0]
     expect(snapshot.boards?.[0].name).toBeTruthy()
+    expect(snapshot.layout.surface).toBe('glass')
+    expect(snapshot.layout.background?.image).toEqual(artwork.image)
     await expect(render.mock.results[0].value).resolves.toEqual(expect.any(Array))
     const image = h.edits.at(-1)?.files?.[0].attachment
     expect(Buffer.isBuffer(image)).toBe(true)
     expect((image as Buffer).length).toBeGreaterThan(1000)
     expect((image as Buffer).subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]))
-    const [websiteImage] = await client.render(snapshot, code)
+    const [websiteImage] = await client.render(snapshot, code,[artwork])
     expect(image).toEqual(Buffer.from(websiteImage.png))
     h.replaceLatest()
     await h.click(h.componentId('here'))

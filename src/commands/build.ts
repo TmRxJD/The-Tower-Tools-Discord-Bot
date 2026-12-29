@@ -7,12 +7,17 @@ import { buildShareChannel, buildStudioDiscordMedia, createBuildDiscordDelivery 
 import { readBuildExportAttachment } from '../services/build-studio-adapter-source'
 import { buildControls, type BuildChoice } from './build-controls'
 import { buildChannels, buildServers } from './build-destinations'
+import { BUILD_STUDIO_BOARD_SURFACES } from '@tmrxjd/platform/tools/build-studio/build-studio-surfaces'
+import { STUDIO_GAME_BACKGROUNDS } from '@tmrxjd/platform/tools/build-studio/build-studio-background-catalog'
+import type { StudioArtworkBytes } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
 
 const TTL = 10 * 60_000
 const domains = { cards: 'Cards', modules: 'Modules', workshop: 'Workshop', bots: 'Bots' }
 const data = new SlashCommandBuilder().setName('build').setDescription('Create a build collage')
   .addAttachmentOption(option => option.setName('export').setDescription('Official tool_export.json'))
   .addStringOption(option => option.setName('name').setDescription('Build name').setMinLength(1).setMaxLength(48))
+  .addStringOption(option => option.setName('style').setDescription('Board cards').addChoices(...BUILD_STUDIO_BOARD_SURFACES))
+  .addStringOption(option => option.setName('background').setDescription('Game background artwork').setAutocomplete(true))
 
 export interface BuildCommandRuntime {
   sdkVersion: string
@@ -21,9 +26,10 @@ export interface BuildCommandRuntime {
   /** Resolve only the invoking owner’s authorized latest export. */
   latest?(ownerId: string): Promise<Uint8Array | undefined>
   readUpload?(attachment: Attachment): Promise<Uint8Array>
-  backendForOwner(ownerId: string): StudioPublicationBackend
-  prepare(snapshot: BuildStudioSnapshot): Promise<BuildStudioSnapshot>
-  render: StudioCanonicalRender
+  backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
+  prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[]): Promise<BuildStudioSnapshot>
+  render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
+  gameBackground?(id: string): Promise<StudioArtworkBytes>
   reserveDelivery: StudioDelivery['reserve']
 }
 
@@ -33,6 +39,10 @@ export function configureBuildCommand(next: BuildCommandRuntime) { runtime = nex
 export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undefined): CommandModule<ChatInputCommandInteraction> {
   return {
     data: data.toJSON(),
+    async autocomplete(interaction) {
+      const query=String(interaction.options.getFocused()).toLowerCase()
+      await interaction.respond(STUDIO_GAME_BACKGROUNDS.filter(image=>image.label.toLowerCase().includes(query)).slice(0,25).map(image=>({name:image.label,value:image.id})))
+    },
     skipAppwriteIdentityResolution: true,
     async execute(interaction) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral })
@@ -59,13 +69,21 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const draft = platform.createStudioDraft({ ...source, sdkVersion: dependencies.sdkVersion })
       const requestedName = interaction.options.getString?.('name')
       if (requestedName) draft.setTitle(requestedName)
+      const artwork:StudioArtworkBytes[]=[]
+      const requestedStyle=interaction.options.getString?.('style'),backgroundId=interaction.options.getString?.('background')
+      if(requestedStyle&&!BUILD_STUDIO_BOARD_SURFACES.some(style=>style.value===requestedStyle)){await interaction.editReply('Choose a supported board style.');return}
+      if(backgroundId){
+        if(!STUDIO_GAME_BACKGROUNDS.some(image=>image.id===backgroundId)||!dependencies.gameBackground){await interaction.editReply('This game background is unavailable.');return}
+        try{artwork.push(await dependencies.gameBackground(backgroundId))}catch{await interaction.editReply('This game background could not be loaded.');return}
+      }
+      if(requestedStyle||artwork.length)draft.setLayout({...draft.snapshot().layout,surface:(requestedStyle??'glass') as NonNullable<BuildStudioSnapshot['layout']['surface']>,...((requestedStyle??'glass')==='glass'?{glassOpacity:0.78}:{}),...(artwork[0]?{background:{image:artwork[0].image,fit:'cover',dim:0.6,x:0.5,y:0.5}}:{})})
       const client = interaction.client as ToolsBotClient
       const registry = client.scopedInteractionSessions
       const sessionId = randomUUID()
       let includeImages = true
-      const backend = dependencies.backendForOwner(ownerId)
+      const backend = dependencies.backendForOwner(ownerId,artwork)
       const publication = platform.createStudioPublicationSession({
-        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code) : Promise.resolve([]),
+        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code,artwork) : Promise.resolve([]),
       })
       const delivery = createBuildDiscordDelivery({
         client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, allowedGuildId: dependencies.allowedGuildId, reserve: dependencies.reserveDelivery,
@@ -231,7 +249,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             includeImages = action === 'preview'
             if (!draft.cards().some(card => card.selected)) note = 'Choose at least one card.'
             else {
-              const measured = await dependencies.prepare(draft.snapshot())
+              const measured = await dependencies.prepare(draft.snapshot(),artwork)
               const frozen = platform.freezeStudioDraftTitle(measured, draft.title())
               state.preview = await publication.preview(ownerId, frozen)
               show('preview')

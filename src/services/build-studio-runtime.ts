@@ -8,7 +8,7 @@ import { createAppwriteLatestBuildExportLoader } from './build-studio-latest-exp
 import type { readBuildStudioRuntimeConfig } from './build-studio-runtime-config'
 
 type Config = NonNullable<ReturnType<typeof readBuildStudioRuntimeConfig>>
-type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render'>
+type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'>
 
 export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): CanonicalClient {
   const artifact: unknown = createRequire(__filename)(config.renderModule)
@@ -28,7 +28,7 @@ export function installBuildStudioRuntime(input: {
   loadRenderer?: (config: Config) => CanonicalClient
 }) {
   const { config, client } = input
-  const { prepare, render } = (input.loadRenderer ?? loadCanonicalClient)(config)
+  const { prepare, render,gameBackground } = (input.loadRenderer ?? loadCanonicalClient)(config)
   const backend = createBuildStudioFunction(config)
   const reserve = createBuildShareReservation(config.deliveryDirectory)
   const latest = config.latestExport ? createAppwriteLatestBuildExportLoader(config.latestExport) : undefined
@@ -40,7 +40,7 @@ export function installBuildStudioRuntime(input: {
     if (!ready()) { input.onError(); return }
     input.onReady({
       allowedGuildId: config.guildId, sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl,
-      latest, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,
+      latest, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,
     })
     const handle = createBuildStudioJobHandler({
       client, backend, allowedGuildId: config.guildId, applicationId: config.applicationId,
