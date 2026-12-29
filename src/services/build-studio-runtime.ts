@@ -10,7 +10,7 @@ import type { readBuildStudioRuntimeConfig } from './build-studio-runtime-config
 type Config = NonNullable<ReturnType<typeof readBuildStudioRuntimeConfig>>
 type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render'>
 
-function loadCanonicalClient(config: Config): CanonicalClient {
+export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): CanonicalClient {
   const artifact: unknown = createRequire(__filename)(config.renderModule)
   if (!artifact || typeof artifact !== 'object' || !('createStudioRenderer' in artifact)
     || typeof artifact.createStudioRenderer !== 'function') throw new Error('Invalid canonical Build Studio renderer artifact.')

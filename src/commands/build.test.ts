@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { BuildStudioSnapshot } from '@tmrxjd/platform/tools/build-studio'
 import { ScopedInteractionSessionRegistry } from '../core/scoped-interaction-session-registry'
 import { createBuildShareReservation } from '../services/build-studio-adapter'
+import { loadCanonicalClient } from '../services/build-studio-runtime'
 import { buildControls } from './build-controls'
 import { createBuildCommand, type BuildCommandRuntime } from './build'
 
@@ -18,6 +19,9 @@ const otherGuildId = '100000000000000005'
 const otherChannelId = '100000000000000006'
 const code = 'ABC123'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUm8AAAAASUVORK5CYII=', 'base64')
+const fixtureRenderer = process.env.BUILD_STUDIO_FIXTURE_RENDERER
+const fixtureOrigin = process.env.BUILD_STUDIO_FIXTURE_RENDER_ORIGIN
+const fixtureAsset = process.env.BUILD_STUDIO_FIXTURE_RENDER_ASSET
 
 function exportWithDamage(level: number) {
   const item = getLabResearchCatalog().find(stat => stat.displayName === 'Damage')!
@@ -145,20 +149,19 @@ describe('/build command', () => {
     expect(h.payload().files).toHaveLength(0)
   })
 
-  it('delivers actual canonical Vue PNG pixels through the exact handler after a newer export', async () => {
-    const { createCanonicalStudioRenderClient } = await import('../../../build-studio-delivery-20261229/scripts/build-studio/canonical-render-client.mjs')
-    const { chromium } = await import('../../../build-studio-delivery-20261229/node_modules/playwright')
-    const client = createCanonicalStudioRenderClient({ origin:'http://127.0.0.1:5208',launch:()=>chromium.launch() })
+  it.skipIf(!fixtureRenderer || !fixtureOrigin || !fixtureAsset)('delivers actual canonical Vue PNG pixels through the exact handler after a newer export', async () => {
+    const client = loadCanonicalClient({ renderModule: fixtureRenderer!, renderOrigin: fixtureOrigin!, renderAssetPath: fixtureAsset! })
     const render = vi.fn(client.render)
     const prepare = vi.fn(client.prepare)
     const h = await harness(false,{prepare,render})
     await h.click(h.componentId('preview'))
-    await expect(prepare.mock.results.at(-1)!.value).resolves.toBeDefined()
-    if(render.mock.results.length)await expect(render.mock.results.at(-1)!.value).resolves.toBeDefined()
+    const snapshot = await prepare.mock.results.at(-1)!.value
     const image = h.edits.at(-1)?.files?.[0].attachment
     expect(Buffer.isBuffer(image)).toBe(true)
     expect((image as Buffer).length).toBeGreaterThan(1000)
     expect((image as Buffer).subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]))
+    const [websiteImage] = await client.render(snapshot, code)
+    expect(image).toEqual(Buffer.from(websiteImage.png))
     h.replaceLatest()
     await h.click(h.componentId('here'))
     await h.click(h.componentId('share'))
