@@ -26,7 +26,7 @@ function exportWithDamage(level: number) {
   return Buffer.from(JSON.stringify({ VersionNumber: 30, ResearchLevel: research, PlayerId: 'private-canary' }))
 }
 
-async function harness(upload?: boolean) {
+async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>) {
   const registry = new ScopedInteractionSessionRegistry()
   let update: (interaction: MessageComponentInteraction) => Promise<void> = async () => {}
   let end = (_collected: unknown, _reason: string) => {}
@@ -89,7 +89,7 @@ async function harness(upload?: boolean) {
   const discard = vi.fn(async () => {})
   const reserveDelivery = vi.fn(async (_key: string, _destination: string) => true)
   const finalize = vi.fn(async (_code: string, _png?: Uint8Array) => ({
-    code, snapshot, pngAvailable: true, publishedAt: '2026-12-29T01:00:00.000Z', expiresAt: '2027-01-29T01:00:00.000Z',
+    code, snapshot, pngAvailable: _png!==undefined, publishedAt: '2026-12-29T01:00:00.000Z', expiresAt: '2027-01-29T01:00:00.000Z',
   }))
   const dependencies: BuildCommandRuntime = {
     sdkVersion: '0.14.2-dev.1', siteBaseUrl: 'https://fixture.example',
@@ -97,6 +97,7 @@ async function harness(upload?: boolean) {
     backendForOwner: vi.fn(() => ({
       reserve: async (value: BuildStudioSnapshot) => { snapshot = value; return { code } }, finalize, discard,
     })),
+    ...overrides,
   }
   const module = await import('@tmrxjd/platform/tools/build-studio')
   expect(module.previewBuildStudioToolExport(latest).profile.labs).toBeDefined()
@@ -124,6 +125,52 @@ async function harness(upload?: boolean) {
 }
 
 describe('/build command', () => {
+  it('selects an exact named stat through the contextual card controls before publication',async()=>{
+    const h=await harness()
+    await h.click(h.componentId('contents'))
+    await h.click(h.componentId('pick'),{values:['0']})
+    const menu=h.edits.at(-1)!.components!.flatMap(row=>row.toJSON().components).find(component=>'options' in component)!
+    const options=(menu as unknown as {options:{label:string;value:string;default?:boolean}[]}).options
+    expect(options.some(option=>option.label.includes('Damage'))).toBe(true)
+    const selected=options.filter(option=>option.default&&!option.label.includes('Damage')).map(option=>option.value)
+    await h.click(h.componentId('pick'),{values:selected})
+    await h.click(h.componentId('cards'))
+    await h.click(h.componentId('link'))
+    await h.click(h.componentId('here'))
+    await h.click(h.componentId('share'))
+    expect(h.finalize).toHaveBeenCalledOnce()
+    const shared=await h.finalize.mock.results[0].value
+    expect(JSON.stringify(shared.snapshot.profile)).not.toContain('"label":"Damage"')
+    expect(shared.pngAvailable).toBe(false)
+    expect(h.payload().files).toHaveLength(0)
+  })
+
+  it('delivers actual canonical Vue PNG pixels through the exact handler after a newer export', async () => {
+    const { createCanonicalStudioRenderClient } = await import('../../../build-studio-delivery-20261229/scripts/build-studio/canonical-render-client.mjs')
+    const { chromium } = await import('../../../build-studio-delivery-20261229/node_modules/playwright')
+    const client = createCanonicalStudioRenderClient({ origin:'http://127.0.0.1:5208',launch:()=>chromium.launch() })
+    const render = vi.fn(client.render)
+    const prepare = vi.fn(client.prepare)
+    const h = await harness(false,{prepare,render})
+    await h.click(h.componentId('preview'))
+    await expect(prepare.mock.results.at(-1)!.value).resolves.toBeDefined()
+    if(render.mock.results.length)await expect(render.mock.results.at(-1)!.value).resolves.toBeDefined()
+    const image = h.edits.at(-1)?.files?.[0].attachment
+    expect(Buffer.isBuffer(image)).toBe(true)
+    expect((image as Buffer).length).toBeGreaterThan(1000)
+    expect((image as Buffer).subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]))
+    h.replaceLatest()
+    await h.click(h.componentId('here'))
+    await h.click(h.componentId('share'))
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(render).toHaveBeenCalledOnce()
+    expect(h.payload().files?.[0].attachment).toEqual(image)
+    expect(Buffer.from(h.finalize.mock.calls[0][1]!)).toEqual(image)
+    expect(h.payload().embeds?.[0].toJSON().image?.url).toBe('attachment://build-1.png')
+    expect(h.payload().content).toBe('https://fixture.example/builds?code=' + code)
+    expect(h.payload().enforceNonce).toBe(true)
+  },120000)
+
   it('sends the private preview bytes after explicit cross-server confirmation, independently of a newer export', async () => {
     const h = await harness()
     expect(h.dependencies.latest).toHaveBeenCalledWith(owner)

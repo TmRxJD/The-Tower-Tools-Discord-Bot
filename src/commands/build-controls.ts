@@ -37,12 +37,13 @@ export function buildControls(prefix: string, options: {
   if (page > 0) buttons.push({ id: 'prev', title: 'Previous' })
   if ((page + 1) * BUILD_PAGE_SIZE < choices.length) buttons.push({ id: 'next', title: 'Next' })
   if (buttons.length) {
-    rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons.map(button => {
+    const components=buttons.map(button => {
       const id = prefix + ':' + button.id
       ids.push(id)
       return new ButtonBuilder().setCustomId(id).setLabel(button.title)
         .setStyle(button.primary ? ButtonStyle.Primary : ButtonStyle.Secondary)
-    })))
+    })
+    for(let offset=0;offset<components.length;offset+=5)rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(components.slice(offset,offset+5)))
   }
   return { rows, ids, pageChoices }
 }
