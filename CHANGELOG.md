@@ -1,6 +1,7 @@
 ## Unreleased - Build Studio
 
 - Add a private /build editor and explicit destination confirmation using the shared Build Studio preview and publication contract.
+- Wire the isolated Dev bot to the shared renderer, linked Bridge backups, and permission-checked website delivery.
 
 ## 2026-12-24 - Acronym definitions
 

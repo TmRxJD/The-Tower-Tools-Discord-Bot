@@ -16,6 +16,7 @@ const data = new SlashCommandBuilder().setName('build').setDescription('Create a
 export interface BuildCommandRuntime {
   sdkVersion: string
   siteBaseUrl: string
+  allowedGuildId?: string
   /** Resolve only the invoking owner’s authorized latest export. */
   latest?(ownerId: string): Promise<Uint8Array | undefined>
   readUpload?(attachment: Attachment): Promise<Uint8Array>
@@ -35,7 +36,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
     async execute(interaction) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral })
       const dependencies = getRuntime()
-      if (!dependencies) {
+      if (!dependencies || (dependencies.allowedGuildId && interaction.guildId !== dependencies.allowedGuildId)) {
         await interaction.editReply('Build previews are currently unavailable.')
         return
       }
@@ -64,7 +65,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code) : Promise.resolve([]),
       })
       const delivery = createBuildDiscordDelivery({
-        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, reserve: dependencies.reserveDelivery,
+        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, allowedGuildId: dependencies.allowedGuildId, reserve: dependencies.reserveDelivery,
       })
 
       type Screen = 'cards' | 'contents' | 'stats' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
@@ -233,7 +234,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             }
           }
           if (action === 'servers') {
-            state.choices = await buildServers(client, ownerId)
+            state.choices = await buildServers(client, ownerId, dependencies.allowedGuildId)
             show('servers')
             if (!state.choices.length) note = 'No eligible servers found.'
           }

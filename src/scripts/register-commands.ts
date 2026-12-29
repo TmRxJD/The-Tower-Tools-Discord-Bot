@@ -3,6 +3,7 @@ import { Client, GatewayIntentBits, REST, Routes } from 'discord.js';
 import { getAppConfig, loadConfig } from '../config';
 import { validateBotBootstrapConfig } from '../core/bootstrap-contract';
 import { logger } from '../core/logger';
+import { readBuildStudioRuntimeConfig } from '../services/build-studio-runtime-config';
 import {
   hashCommandPayload,
   commandOptionsMatch,
@@ -73,9 +74,11 @@ async function registerCommands() {
   const { commandModules } = await import('../commands');
   const appConfig = getAppConfig();
   const runtime = validateBotBootstrapConfig(appConfig);
+  const studio = readBuildStudioRuntimeConfig(appConfig, process.env);
+  if (studio && options.guildId && options.guildId !== studio.guildId) throw new Error('Build Studio can only register in its Dev guild.');
 
   const rest = new REST({ version: '10' }).setToken(runtime.loginToken);
-  const body = commandModules.map(command => command.data);
+  const body = commandModules.filter(command => studio || command.data.name !== 'build').map(command => command.data);
   const isProd = runtime.deploymentMode === 'prod';
 
   // Targeted production updates preserve every unrelated global and guild registration.
@@ -97,6 +100,12 @@ async function registerCommands() {
     const others = (commands: Registered[]) => commands.filter(command => command.id !== existing.id).sort((a, b) => a.id.localeCompare(b.id));
     if (!isDeepStrictEqual(others(before), others(after))) throw new Error('Unrelated registration changed during update');
     console.log('Updated ' + desired.name + '; options verified by readback; ' + (after.length - 1) + ' unrelated global commands preserved. Guild registrations untouched.');
+    return;
+  }
+
+  if (studio) {
+    await rest.put(Routes.applicationGuildCommands(runtime.clientId, studio.guildId), { body });
+    console.log(`Registered ${body.length} slash commands in the isolated Build Studio Dev guild.`);
     return;
   }
 

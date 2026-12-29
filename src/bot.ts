@@ -20,6 +20,9 @@ import { prewarmTrackerAiAskRuntime } from './services/trackerai-ask';
 import { stopReminderScheduler } from './services/reminder-scheduler';
 import { stopCloudSyncOutboxDrainScheduler } from './services/cloud-sync-outbox-drain';
 import { stopMemoryTelemetry } from './services/memory-telemetry';
+import { configureBuildCommand } from './commands/build';
+import { installBuildStudioRuntime } from './services/build-studio-runtime';
+import { readBuildStudioRuntimeConfig } from './services/build-studio-runtime-config';
 
 function registerShutdownHandlers(cleanup: (reason: string, error?: unknown) => Promise<void>): void {
   process.once('SIGINT', () => {
@@ -39,12 +42,15 @@ function registerShutdownHandlers(cleanup: (reason: string, error?: unknown) => 
 async function bootstrap() {
   loadConfig();
   const appConfig = getAppConfig();
+  const studio = readBuildStudioRuntimeConfig(appConfig, process.env);
   const releaseInstanceLock = await acquireSingleInstanceLock();
   const tokenLockKey = createHash('sha256').update(appConfig.discord.token).digest('hex').slice(0, 16);
   const releaseSharedTokenLock = await acquireSharedDiscordTokenLock(tokenLockKey, `A local Discord bot process using client ${appConfig.discord.clientId}`);
   let client: ToolsBotClient | undefined;
+  let stopBuildStudio: (() => void) | undefined;
   const cleanup = createShutdownCleanup({
     destroy: async () => {
+      stopBuildStudio?.();
       stopMemoryTelemetry();
       stopReminderScheduler();
       stopBattleConditionsBridgeServer();
@@ -80,7 +86,11 @@ async function bootstrap() {
 
     startup.client.persistence = createPersistence();
 
-    startup.client.commands.registerMany(commandModules);
+    startup.client.commands.registerMany(commandModules.filter(command => studio || command.data.name !== 'build'));
+    if (studio) stopBuildStudio = installBuildStudioRuntime({
+      client, config: studio, onReady: configureBuildCommand,
+      onError: () => logger.warn('Build Studio Dev delivery is unavailable.'),
+    });
     registerEvents(startup.client);
     registerComponentHandlers(startup.client);
     registerInteractionRouter(startup.client);
