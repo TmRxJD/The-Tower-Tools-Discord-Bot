@@ -1,0 +1,222 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ChannelType, PermissionFlagsBits, PermissionsBitField, type ChatInputCommandInteraction, type MessageComponentInteraction } from 'discord.js'
+import { getLabResearchCatalog } from 'thetowersdk/data'
+import { describe, expect, it, vi } from 'vitest'
+import type { BuildStudioSnapshot } from '@tmrxjd/platform/tools/build-studio'
+import { ScopedInteractionSessionRegistry } from '../core/scoped-interaction-session-registry'
+import { createBuildShareReservation } from '../services/build-studio-adapter'
+import { buildControls } from './build-controls'
+import { createBuildCommand, type BuildCommandRuntime } from './build'
+
+const owner = '100000000000000001'
+const botId = '100000000000000002'
+const guildId = '100000000000000003'
+const channelId = '100000000000000004'
+const otherGuildId = '100000000000000005'
+const otherChannelId = '100000000000000006'
+const code = 'ABC123'
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUm8AAAAASUVORK5CYII=', 'base64')
+
+function exportWithDamage(level: number) {
+  const item = getLabResearchCatalog().find(stat => stat.displayName === 'Damage')!
+  const research = Array.from({ length: item.index + 1 }, () => 0)
+  research[item.index] = level
+  return Buffer.from(JSON.stringify({ VersionNumber: 30, ResearchLevel: research, PlayerId: 'private-canary' }))
+}
+
+async function harness(upload?: boolean) {
+  const registry = new ScopedInteractionSessionRegistry()
+  let update: (interaction: MessageComponentInteraction) => Promise<void> = async () => {}
+  let end = (_collected: unknown, _reason: string) => {}
+  let filter = (_interaction: MessageComponentInteraction) => false
+  const collector = {
+    on(event: string, listener: typeof update | typeof end) {
+      if (event === 'collect') update = listener as typeof update
+      if (event === 'end') end = listener as typeof end
+    },
+    stop(reason: string) { end([], reason) },
+  }
+  const message = {
+    id: 'private-message',
+    createMessageComponentCollector(options: { filter: typeof filter }) { filter = options.filter; return collector },
+  }
+  const valid = new PermissionsBitField([
+    PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads,
+    PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles,
+  ])
+  let canPost = true
+  let privateMember = true
+  const send = vi.fn(async (_payload: unknown) => {})
+  const makeGuild = (id: string, name: string) => ({
+    id, name, available: true,
+    members: { fetch: vi.fn(async ({ user }: { user: string }) => ({ id: user, isCommunicationDisabled: () => false })) },
+    channels: { fetch: vi.fn(), fetchActiveThreads: vi.fn(async () => ({ threads: new Map() })) },
+  })
+  const makeChannel = (guild: ReturnType<typeof makeGuild>, id: string, name: string) => ({
+    id, name, guild, guildId: guild.id, type: ChannelType.GuildText as ChannelType,
+    archived: false, locked: false, parentId: channelId,
+    isDMBased: () => false, isSendable: () => true,
+    isThread() { return this.type === ChannelType.PrivateThread },
+    members: { fetch: vi.fn(async ({ member }: { member: string }) => privateMember ? { id: member } : null) },
+    permissionsFor: ({ id: memberId }: { id: string }) => canPost || memberId === botId ? valid : new PermissionsBitField(),
+    send,
+  })
+  const guild = makeGuild(guildId, 'Invoking server')
+  const other = makeGuild(otherGuildId, 'Another server')
+  const channel = makeChannel(guild, channelId, 'invoking-channel')
+  const otherChannel = makeChannel(other, otherChannelId, 'another-channel')
+  guild.channels.fetch.mockResolvedValue(new Map([[channelId, channel]]))
+  other.channels.fetch.mockResolvedValue(new Map([[otherChannelId, otherChannel]]))
+  const client = {
+    user: { id: botId }, scopedInteractionSessions: registry,
+    channels: { fetch: vi.fn(async (id: string) => id === channelId ? channel : id === otherChannelId ? otherChannel : null) },
+    guilds: { cache: new Map([[guildId, guild], [otherGuildId, other]]) },
+  }
+  type Payload = { content: string; files?: { attachment: Buffer }[]; embeds?: { toJSON(): { image?: { url: string } } }[];
+    components?: { toJSON(): { components: { custom_id: string; options?: { label: string }[] }[] } }[] }
+  const edits: Payload[] = []
+  const deferReply = vi.fn(async () => {})
+  const interaction = {
+    user: { id: owner }, options: { getAttachment: () => upload ? { name: 'tool_export.json' } : null }, guildId, channelId, client,
+    deferReply, editReply: vi.fn(async (payload: Payload) => { edits.push(payload) }),
+    fetchReply: async () => message,
+  }
+  let latest = exportWithDamage(12)
+  let snapshot: BuildStudioSnapshot
+  const render = vi.fn(async () => [{ boardId: 'main', png }])
+  const discard = vi.fn(async () => {})
+  const reserveDelivery = vi.fn(async (_key: string, _destination: string) => true)
+  const finalize = vi.fn(async (_code: string, _png?: Uint8Array) => ({
+    code, snapshot, pngAvailable: true, publishedAt: '2026-12-29T01:00:00.000Z', expiresAt: '2027-01-29T01:00:00.000Z',
+  }))
+  const dependencies: BuildCommandRuntime = {
+    sdkVersion: '0.14.2-dev.1', siteBaseUrl: 'https://fixture.example',
+    latest: vi.fn(async () => latest), readUpload: vi.fn(async () => exportWithDamage(20)), prepare: async snapshot => snapshot, render, reserveDelivery,
+    backendForOwner: vi.fn(() => ({
+      reserve: async (value: BuildStudioSnapshot) => { snapshot = value; return { code } }, finalize, discard,
+    })),
+  }
+  const module = await import('@tmrxjd/platform/tools/build-studio')
+  expect(module.previewBuildStudioToolExport(latest).profile.labs).toBeDefined()
+  await createBuildCommand(() => dependencies).execute(interaction as unknown as ChatInputCommandInteraction)
+  function componentId(action: string) {
+    return edits.at(-1)?.components?.flatMap(row => row.toJSON().components).find(component => component.custom_id.endsWith(':' + action))?.custom_id
+  }
+  async function click(id: string | undefined, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
+    expect(id).toBeDefined()
+    const select = Boolean(input?.values)
+    const component = {
+      user: { id: input?.actor ?? owner }, message: { id: input?.message ?? message.id },
+      customId: id, values: input?.values, isButton: () => !select, isStringSelectMenu: () => select,
+      isModalSubmit: () => false, deferUpdate: vi.fn(async () => {}),
+    } as unknown as MessageComponentInteraction
+    if (filter(component) || input?.force) await update(component)
+  }
+  return {
+    send, render, finalize, discard, deferReply, edits, dependencies, reserveDelivery, componentId, click,
+    channel, setPrivateMember: (value: boolean) => { privateMember = value },
+    replaceLatest: () => { latest = exportWithDamage(120) },
+    setPermission: (value: boolean) => { canPost = value },
+    payload: () => send.mock.calls[0][0] as Payload & { nonce: string; enforceNonce: boolean },
+  }
+}
+
+describe('/build command', () => {
+  it('sends the private preview bytes after explicit cross-server confirmation, independently of a newer export', async () => {
+    const h = await harness()
+    expect(h.dependencies.latest).toHaveBeenCalledWith(owner)
+    await h.click(h.componentId('preview'))
+    const image = h.edits.at(-1)?.files?.[0].attachment
+    expect(image).toEqual(png)
+    h.replaceLatest()
+    await h.click(h.componentId('servers'))
+    await h.click(h.componentId('pick'), { values: ['0'] })
+    await h.click(h.componentId('pick'), { values: ['0'] })
+    expect(h.edits.at(-1)?.content).toContain('another-channel')
+    expect(h.send).not.toHaveBeenCalled()
+    const share = h.componentId('share')
+    await h.click(share, { actor: botId, force: true })
+    await h.click(share, { message: 'wrong', force: true })
+    expect(h.send).not.toHaveBeenCalled()
+    await Promise.all([h.click(share), h.click(share)])
+    expect(h.send).toHaveBeenCalledTimes(1)
+    expect(h.render).toHaveBeenCalledOnce()
+    expect(h.reserveDelivery).toHaveBeenCalledWith(expect.any(String), otherGuildId + '/' + otherChannelId)
+    expect(h.finalize.mock.calls[0][0]).toBe(code)
+    expect(Buffer.from(h.finalize.mock.calls[0][1]!)).toEqual(image)
+    expect(h.payload().content).toBe('https://fixture.example/builds?code=' + code)
+    expect(h.payload().files?.[0].attachment).toEqual(image)
+    expect(h.payload().embeds?.[0].toJSON().image?.url).toBe('attachment://build-1.png')
+    expect(h.payload().nonce).toMatch(/^[0-9a-f]{25}$/)
+    expect(h.payload().enforceNonce).toBe(true)
+    expect(JSON.stringify(await h.finalize.mock.results[0].value)).not.toContain('private-canary')
+  })
+
+  it('invalidates Back to Edit controls and denies changed permissions after reserving', async () => {
+    const h = await harness()
+    await h.click(h.componentId('preview'))
+    await h.click(h.componentId('here'))
+    const previous = h.componentId('share')
+    await h.click(h.componentId('edit'))
+    expect(h.discard).toHaveBeenCalledWith(code)
+    await h.click(h.componentId('preview'))
+    await h.click(h.componentId('here'))
+    await h.click(previous, { force: true })
+    expect(h.send).not.toHaveBeenCalled()
+    h.reserveDelivery.mockImplementationOnce(async () => { h.setPermission(false); return true })
+    await h.click(h.componentId('share'))
+    expect(h.finalize).not.toHaveBeenCalled()
+    expect(h.send).not.toHaveBeenCalled()
+    expect(h.componentId('share')).toBeUndefined()
+  })
+
+  it('denies a private thread after losing membership and stops duplicate reservations', async () => {
+    const h = await harness()
+    h.channel.type = ChannelType.PrivateThread
+    await h.click(h.componentId('preview'))
+    await h.click(h.componentId('here'))
+    h.setPrivateMember(false)
+    await h.click(h.componentId('share'))
+    expect(h.reserveDelivery).not.toHaveBeenCalled()
+    h.setPrivateMember(true)
+    h.reserveDelivery.mockResolvedValueOnce(false)
+    await h.click(h.componentId('share'))
+    expect(h.finalize).not.toHaveBeenCalled()
+    expect(h.send).not.toHaveBeenCalled()
+  })
+
+  it('imports an explicit upload and offers a link-only preview after media rejection', async () => {
+    const h = await harness(true)
+    expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
+    expect(h.dependencies.latest).not.toHaveBeenCalled()
+    h.render.mockResolvedValueOnce([{ boardId: 'main', png: Buffer.alloc(1_250_001) }])
+    await h.click(h.componentId('preview'))
+    expect(h.edits.at(-1)?.content).toContain('Try a smaller collage')
+    expect(h.discard).toHaveBeenCalledWith(code)
+    await h.click(h.componentId('link'))
+    expect(h.edits.at(-1)?.content).toBe('Private link preview')
+    await h.click(h.componentId('here'))
+    await h.click(h.componentId('share'))
+    expect(h.finalize).toHaveBeenCalledWith(code, undefined)
+    expect(h.render).toHaveBeenCalledOnce()
+    expect(h.payload().files).toEqual([])
+    expect(h.payload().content).toBe('https://fixture.example/builds?code=' + code)
+  })
+
+  it('pages choice controls safely and persists only one cross-instance reservation', async () => {
+    const choices = Array.from({ length: 26 }, (_, i) => ({ id: String(i), title: String(i) }))
+    const control = buildControls('fixture', { choices, picker: 'Cards', page: 1, multiple: true, buttons: [] })
+    expect(control.pageChoices).toEqual([choices[25]])
+    expect(control.ids).toEqual(['fixture:pick', 'fixture:prev'])
+    const directory = await mkdtemp(join(tmpdir(), 'toolsbot-build-test-'))
+    try {
+      const a = createBuildShareReservation(directory), b = createBuildShareReservation(directory)
+      expect((await Promise.all([a('key'), b('key')])).sort()).toEqual([false, true])
+      expect(await createBuildShareReservation(directory)('key')).toBe(false)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+})

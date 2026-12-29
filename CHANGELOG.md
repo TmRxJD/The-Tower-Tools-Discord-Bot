@@ -1,3 +1,7 @@
+## Unreleased - Build Studio
+
+- Add a private /build editor and explicit destination confirmation using the shared Build Studio preview and publication contract.
+
 ## 2026-12-24 - Acronym definitions
 
 - Recognize the combined “Thunder Bot or Tactical Barrage” entry once under TB while preserving the original record.

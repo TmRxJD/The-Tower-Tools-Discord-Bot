@@ -1,0 +1,103 @@
+import { createHash } from 'node:crypto'
+import { mkdir, open } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  AttachmentBuilder, ChannelType, EmbedBuilder, PermissionFlagsBits,
+  type Client, type GuildTextBasedChannel,
+} from 'discord.js'
+import {
+  buildStudioSharePageUrl,
+  type StudioDelivery,
+  type StudioPreparedPublication,
+} from '@tmrxjd/platform/tools/build-studio'
+
+const snowflake = /^\d{17,20}$/
+const channelTypes = new Set([
+  ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread,
+  ChannelType.PrivateThread, ChannelType.AnnouncementThread,
+])
+
+export async function buildShareChannel(client: Client, actor: string, destination: string) {
+  const [guildId, channelId, extra] = destination.split('/')
+  if (!snowflake.test(guildId) || !channelId || !snowflake.test(channelId) || extra !== undefined || !client.user) return null
+  const channel = await client.channels.fetch(channelId, { force: true }).catch(() => null)
+  if (!channel || channel.isDMBased() || channel.guildId !== guildId || !channelTypes.has(channel.type) || !channel.isSendable()) return null
+
+  const [member, bot] = await Promise.all([
+    channel.guild.members.fetch({ user: actor, force: true }).catch(() => null),
+    channel.guild.members.fetch({ user: client.user.id, force: true }).catch(() => null),
+  ])
+  if (!member || !bot || member.isCommunicationDisabled() || bot.isCommunicationDisabled()) return null
+  const common = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.AttachFiles]
+  if (channel.isThread()) {
+    if (channel.archived || channel.locked || !channel.parentId) return null
+    const parent = await client.channels.fetch(channel.parentId, { force: true }).catch(() => null)
+    if (!parent || parent.isDMBased() || parent.guildId !== guildId) return null
+    common.push(PermissionFlagsBits.SendMessagesInThreads)
+    if (channel.type === ChannelType.PrivateThread) {
+      const access = await Promise.all([member, bot].map(async participant =>
+        channel.permissionsFor(participant)?.has(PermissionFlagsBits.ManageThreads)
+        || Boolean(await channel.members.fetch({ member: participant.id, force: true, cache: false }).then(member => member?.id === participant.id, () => false))))
+      if (!access.every(Boolean)) return null
+    }
+  } else common.push(PermissionFlagsBits.SendMessages)
+
+  const allowed = [member, bot].every(participant => channel.permissionsFor(participant)?.has(common))
+  return allowed ? channel as GuildTextBasedChannel : null
+}
+
+export function buildStudioDiscordMedia(images: StudioPreparedPublication['images']) {
+  if (images.length > 10) throw new Error('Select ten boards or fewer.')
+  const files = images.map((image, index) => new AttachmentBuilder(Buffer.from(image.png), { name: 'build-' + (index + 1) + '.png' }))
+  const embeds = files.map(({ name }) => new EmbedBuilder().setImage('attachment://' + name))
+  return { files, embeds }
+}
+
+const digest = (key: string) => createHash('sha256').update(key).digest('hex')
+
+/** A retained, create-only marker on a configured persistent single-host volume. */
+export function createBuildShareReservation(directory: string) {
+  return async (key: string) => {
+    await mkdir(directory, { recursive: true })
+    const marker = await open(join(directory, digest(key)), 'wx').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'EEXIST') return null
+      throw error
+    })
+    if (!marker) return false
+    try {
+      await marker.writeFile(new Date().toISOString())
+      await marker.sync()
+      if (process.platform !== 'win32') {
+        const parent = await open(directory, 'r')
+        try { await parent.sync() } finally { await parent.close() }
+      }
+      return true
+    } finally {
+      await marker.close()
+    }
+  }
+}
+
+export function createBuildDiscordDelivery(input: {
+  client: Client
+  ownerId: string
+  siteBaseUrl: string
+  reserve: StudioDelivery['reserve']
+}): StudioDelivery {
+  return {
+    reserve: input.reserve,
+    authorize: async (owner, destination) => owner === input.ownerId && !!await buildShareChannel(input.client, owner, destination),
+    async send({ key, destination, share, images }) {
+      const channel = await buildShareChannel(input.client, input.ownerId, destination)
+      if (!channel) throw new Error('Could not send to the destination.')
+      const url = buildStudioSharePageUrl(input.siteBaseUrl, share.code)
+      await channel.send({
+        ...buildStudioDiscordMedia(images),
+        content: url,
+        allowedMentions: { parse: [] },
+        nonce: digest(key).slice(0, 25),
+        enforceNonce: true,
+      })
+    },
+  }
+}

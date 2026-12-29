@@ -1,0 +1,21 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../../../../",
+    "noEmit": true,
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "baseUrl": "../..",
+    "paths": {
+      "@tmrxjd/platform/tools/build-studio": [
+        "../build-studio-delivery-20261229/packages/platform/src/tools/build-studio/index.ts"
+      ],
+      "thetowersdk": ["../build-studio-delivery-20261229/packages/sdk/src/index.ts"],
+      "thetowersdk/*": [
+        "../build-studio-delivery-20261229/packages/sdk/src/*/index.ts",
+        "../build-studio-delivery-20261229/packages/sdk/src/*.ts"
+      ]
+    }
+  },
+  "include": ["../../src/commands/build.ts", "../../src/commands/build.test.ts"],
+  "exclude": []
+}

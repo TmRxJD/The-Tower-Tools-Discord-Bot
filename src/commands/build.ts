@@ -1,0 +1,263 @@
+import { randomUUID } from 'node:crypto'
+import { escapeMarkdown, MessageFlags, SlashCommandBuilder, type Attachment, type ChatInputCommandInteraction } from 'discord.js'
+import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend } from '@tmrxjd/platform/tools/build-studio'
+import type { CommandModule } from '../core/command-types'
+import type { ToolsBotClient } from '../core/tools-bot-client'
+import { buildShareChannel, buildStudioDiscordMedia, createBuildDiscordDelivery } from '../services/build-studio-adapter'
+import { readBuildExportAttachment } from '../services/build-studio-adapter-source'
+import { buildControls, type BuildChoice } from './build-controls'
+import { buildChannels, buildServers } from './build-destinations'
+
+const TTL = 10 * 60_000
+const domains = { cards: 'Cards', modules: 'Modules', workshop: 'Workshop', bots: 'Bots' }
+const data = new SlashCommandBuilder().setName('build').setDescription('Create a build collage')
+  .addAttachmentOption(option => option.setName('export').setDescription('Official tool_export.json'))
+
+export interface BuildCommandRuntime {
+  sdkVersion: string
+  siteBaseUrl: string
+  /** Resolve only the invoking owner’s authorized latest export. */
+  latest?(ownerId: string): Promise<Uint8Array | undefined>
+  readUpload?(attachment: Attachment): Promise<Uint8Array>
+  backendForOwner(ownerId: string): StudioPublicationBackend
+  prepare(snapshot: BuildStudioSnapshot): Promise<BuildStudioSnapshot>
+  render: StudioCanonicalRender
+  reserveDelivery: StudioDelivery['reserve']
+}
+
+let runtime: BuildCommandRuntime | undefined
+export function configureBuildCommand(next: BuildCommandRuntime) { runtime = next }
+
+export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undefined): CommandModule<ChatInputCommandInteraction> {
+  return {
+    data: data.toJSON(),
+    skipAppwriteIdentityResolution: true,
+    async execute(interaction) {
+      await interaction.deferReply({ flags: MessageFlags.Ephemeral })
+      const dependencies = getRuntime()
+      if (!dependencies) {
+        await interaction.editReply('Build previews are currently unavailable.')
+        return
+      }
+      const ownerId = interaction.user.id
+      const attachment = interaction.options.getAttachment('export')
+      const platform = await import('@tmrxjd/platform/tools/build-studio')
+      let source: ReturnType<typeof platform.previewBuildStudioToolExport>
+      try {
+        const bytes = attachment ? await (dependencies.readUpload ?? readBuildExportAttachment)(attachment) : await dependencies.latest?.(ownerId)
+        if (!bytes) {
+          await interaction.editReply('Attach your tool_export.json to /build.')
+          return
+        }
+        source = platform.previewBuildStudioToolExport(bytes)
+      } catch {
+        await interaction.editReply('Choose a valid official tool_export.json.')
+        return
+      }
+      const draft = platform.createStudioDraft({ ...source, sdkVersion: dependencies.sdkVersion })
+      const client = interaction.client as ToolsBotClient
+      const registry = client.scopedInteractionSessions
+      const sessionId = randomUUID()
+      let includeImages = true
+      const backend = dependencies.backendForOwner(ownerId)
+      const publication = platform.createStudioPublicationSession({
+        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code) : Promise.resolve([]),
+      })
+      const delivery = createBuildDiscordDelivery({
+        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, reserve: dependencies.reserveDelivery,
+      })
+
+      type Screen = 'cards' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
+      const state: {
+        screen: Screen; page: number; domain: BuildStudioImportPresetDomain; choices: BuildChoice[];
+        guild?: BuildChoice; destination?: string; label?: string; preview?: StudioPreview;
+      } = { screen: 'cards', page: 0, domain: 'cards', choices: [] }
+      const selectedPresets: Partial<Record<BuildStudioImportPresetDomain, string>> = {}
+      let revision = 0
+      let controls: ReturnType<typeof buildControls>
+      let shownPreviewId: string | undefined
+      let closed = false
+      let active = false
+      const show = (screen: Screen) => { state.screen = screen; state.page = 0 }
+
+      function view(note?: string) {
+        const buttons: Parameters<typeof buildControls>[1]['buttons'] = []
+        let title: string
+        let picker: string | undefined
+        let choices: BuildChoice[] = []
+        const presets = draft.presetChoices()
+        switch (state.screen) {
+          case 'cards':
+            choices = draft.cards()
+            title = 'Build cards · ' + choices.filter(card => card.selected).length + ' selected'
+            picker = 'Choose cards'
+            if (Object.values(presets).some(items => items && items.length > 1)) buttons.push({ id: 'presets', title: 'Presets' })
+            buttons.push({ id: 'preview', title: 'Preview', primary: true }, { id: 'link', title: 'Preview link only' })
+            break
+          case 'presets':
+            title = 'Build presets'
+            picker = 'Choose equipment'
+            choices = (Object.keys(domains) as BuildStudioImportPresetDomain[])
+              .filter(key => (presets[key]?.length ?? 0) > 1).map(id => ({ id, title: domains[id] }))
+            buttons.push({ id: 'cards', title: 'Build cards' })
+            break
+          case 'preset':
+            title = domains[state.domain] + ' preset'
+            picker = 'Choose preset'
+            choices = (presets[state.domain] ?? []).map(item => ({
+              ...item, selected: item.id === (selectedPresets[state.domain] ?? 'current'),
+            }))
+            buttons.push({ id: 'cards', title: 'Build cards' })
+            break
+          case 'preview':
+            title = state.preview?.images.length ? 'Private build preview' : 'Private link preview'
+            buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'servers', title: 'Choose server', primary: true })
+            if (interaction.guildId && interaction.channelId) buttons.push({ id: 'here', title: 'This channel' })
+            break
+          case 'servers':
+          case 'channels':
+            title = state.screen === 'servers' ? 'Choose a server' : 'Choose a channel in ' + escapeMarkdown(state.guild?.title ?? '')
+            picker = state.screen === 'servers' ? 'Server' : 'Channel'
+            choices = state.choices
+            buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'back', title: 'Preview' })
+            break
+          case 'confirm':
+            title = 'Share to ' + state.label
+            buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'back', title: 'Change destination' }, { id: 'share', title: 'Share', primary: true })
+        }
+        controls = buildControls('build:' + sessionId + ':' + ++revision, {
+          choices, picker, page: state.page, multiple: state.screen === 'cards', buttons,
+        })
+        const media = state.preview ? buildStudioDiscordMedia(state.preview.images) : undefined
+        const replaceFiles = shownPreviewId !== state.preview?.previewId
+        shownPreviewId = state.preview?.previewId
+        return {
+          content: title + (note ? '\n' + note : ''), components: controls.rows, embeds: media?.embeds ?? [],
+          ...(replaceFiles ? { attachments: [], files: media?.files ?? [] } : {}),
+          allowedMentions: { parse: [] },
+        }
+      }
+
+      await interaction.editReply(view())
+      const message = await interaction.fetchReply()
+      const register = () => registry.register({
+        sessionId, ownerUserId: ownerId, messageId: message.id, componentCustomIds: controls.ids, ttlMs: TTL,
+      })
+      register()
+      const collector = message.createMessageComponentCollector({
+        time: TTL,
+        filter: component => controls.ids.includes(component.customId) && registry.owns(component),
+      })
+
+      async function pick(values: string[]) {
+        const items = values.map(value => /^(?:0|[1-9]\d?)$/.test(value) ? controls.pageChoices[Number(value)] : undefined)
+        if (items.some(item => !item) || new Set(items).size !== items.length) return
+        if (state.screen === 'cards') {
+          const offPage = draft.cards().filter(card => card.selected && !controls.pageChoices.some(item => card.id === item.id))
+          draft.setCards([...offPage, ...items].flatMap(choice => choice ? [choice.id] : []))
+          return
+        }
+        const choice = items[0]
+        if (!choice || items.length !== 1) return
+        if (state.screen === 'presets') {
+          state.domain = choice.id as BuildStudioImportPresetDomain
+          show('preset')
+        } else if (state.screen === 'preset') {
+          draft.setPresets({ [state.domain]: choice.id })
+          selectedPresets[state.domain] = choice.id
+          show('cards')
+        } else if (state.screen === 'servers') {
+          state.guild = choice
+          state.choices = await buildChannels(client, ownerId, choice.id)
+          show('channels')
+        } else if (state.screen === 'channels' && state.guild) {
+          state.destination = state.guild.id + '/' + choice.id
+          state.label = escapeMarkdown(choice.title) + ' · ' + escapeMarkdown(state.guild.title)
+          show('confirm')
+        }
+      }
+
+      collector.on('collect', async component => {
+        if (closed || !controls.ids.includes(component.customId) || !registry.owns(component)) return
+        if (active) {
+          await component.deferUpdate().catch(() => {})
+          return
+        }
+        active = true
+        let note: string | undefined
+        try {
+          await component.deferUpdate()
+          const action = component.customId.split(':').pop()
+          if (action === 'prev') state.page--
+          if (action === 'next') state.page++
+          if (action === 'cards') show('cards')
+          if (action === 'presets') show('presets')
+          if (action === 'back') show('preview')
+          if (action === 'pick' && component.isStringSelectMenu()) await pick(component.values)
+          if (action === 'edit') {
+            await publication.edit(ownerId)
+            state.preview = undefined
+            state.destination = undefined
+            show('cards')
+          }
+          if (action === 'preview' || action === 'link') {
+            includeImages = action === 'preview'
+            if (!draft.cards().some(card => card.selected)) note = 'Choose at least one card.'
+            else {
+              const frozen = await dependencies.prepare(draft.snapshot())
+              state.preview = await publication.preview(ownerId, frozen)
+              show('preview')
+            }
+          }
+          if (action === 'servers') {
+            state.choices = await buildServers(client, ownerId)
+            show('servers')
+            if (!state.choices.length) note = 'No eligible servers found.'
+          }
+          if (action === 'here' && interaction.guildId && interaction.channelId) {
+            const destination = interaction.guildId + '/' + interaction.channelId
+            const channel = await buildShareChannel(client, ownerId, destination)
+            if (channel) {
+              state.destination = destination
+              state.label = '#' + escapeMarkdown(channel.name) + ' · ' + escapeMarkdown(channel.guild.name)
+              show('confirm')
+            } else note = 'You and the bot need permission to post here.'
+          }
+          if (action === 'share' && state.preview && state.destination) {
+            const outcome = await publication.confirm(ownerId, state.preview.previewId, state.destination, delivery)
+            collector.stop(outcome)
+            const url = platform.buildStudioSharePageUrl(dependencies.siteBaseUrl, state.preview.code)
+            await interaction.editReply({
+              content: outcome === 'sent' ? 'Shared to ' + state.label + '\n' + url : 'This share was already attempted.',
+              components: [],
+            })
+          }
+        } catch {
+          if (publication.phase === 'failed') {
+            collector.stop('uncertain')
+            await interaction.editReply({ content: 'Sharing could not be confirmed. Check the destination before trying again.', components: [] }).catch(() => {})
+          } else note = publication.phase === 'ready'
+            ? 'Could not share to that destination. Check channel permissions.'
+            : 'Could not prepare the build. Try a smaller collage or preview the link only.'
+        } finally {
+          if (!closed) {
+            const payload = view(note)
+            register()
+            await interaction.editReply(payload).catch(() => collector.stop('unavailable'))
+          }
+          active = false
+        }
+      })
+      collector.on('end', (_collected, reason) => {
+        closed = true
+        registry.unregister(sessionId)
+        if (reason === 'time' || reason === 'unavailable') {
+          if (state.preview && publication.phase === 'ready') void backend.discard(state.preview.code).catch(() => {})
+          void interaction.editReply({ content: 'Build session closed.', components: [], embeds: [], attachments: [] }).catch(() => {})
+        }
+      })
+    },
+  }
+}
+
+export const buildCommand = createBuildCommand(() => runtime)
