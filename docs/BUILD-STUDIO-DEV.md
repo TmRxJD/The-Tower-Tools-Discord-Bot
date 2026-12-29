@@ -23,7 +23,7 @@ For local browser parity, run only `src/commands/build.test.ts` with `BUILD_STUD
 
 ## Local checkpoint artifacts
 
-This candidate pins `artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.1.tgz`, `artifacts/thetowersdk-0.14.2-buildstudio.20261229.tgz` and languages `0.1.23`. The legacy Platform 0.2.7 patch was retired after its BattlePayload/Battle Conditions source changes were ported and its 17 affected tests passed against these archives. `ensure-local-platform` retains an exact archive pin instead of silently swapping another checkout into it.
+This candidate pins `artifacts/tmrxjd-platform-0.2.9-buildstudio.20261229.8.tgz`, `artifacts/thetowersdk-0.14.2-buildstudio.20261229.tgz` and languages `0.1.23`. The legacy Platform 0.2.7 patch was retired after its BattlePayload/Battle Conditions source changes were ported and its 17 affected tests passed against these archives. `ensure-local-platform` retains an exact archive pin instead of silently swapping another checkout into it.
 
 Website source/checkpoint: `D:/Projects/build-studio-complete-20261229`. The trusted standalone renderer is `temp/local-artifacts/renderer-final-v3`, served only at `http://127.0.0.1:5212` for local checks. Use its own launcher, compiled assets, fonts and pinned Playwright 1.51.0 together. The isolated installed-archive consumer passed 12 command/job cases, including actual Chromium preview/finalized/sent pixel equality. A separate whole-account website-versus-renderer image also matched every decoded pixel. No live Discord or provider operation was used.
 
