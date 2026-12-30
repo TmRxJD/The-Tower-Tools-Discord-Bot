@@ -1,0 +1,32 @@
+name: Check Build Studio Dev candidate
+on:
+  push:
+    branches: ['platform-registry-check/build-studio-dev-20261230']
+permissions:
+  contents: read
+  packages: read
+jobs:
+  synthetic-adapter:
+    if: github.repository == 'TmRxJD/The-Tower-Tools-Discord-Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI: 'true'
+      TMRXJD_PLATFORM_MODE: registry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.8.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.20.0
+          registry-url: https://registry.npmjs.org
+      - name: Verify immutable approved release
+        run: node scripts/check-build-studio-dev-release.mjs
+      - name: Install exact registry dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify canonical installed browser entry points
+        run: node scripts/check-build-studio-dev-release.mjs --installed
+      - name: Exercise synthetic owner-bound interactions and delivery
+        run: pnpm exec vitest run src/commands/build.test.ts src/services/build-studio-latest-export.test.ts src/services/build-studio-runtime-config.test.ts src/core/scoped-interaction-session-registry.test.ts --maxWorkers=1
