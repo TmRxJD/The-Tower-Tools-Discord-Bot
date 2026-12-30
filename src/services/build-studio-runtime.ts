@@ -11,10 +11,16 @@ type Config = NonNullable<ReturnType<typeof readBuildStudioRuntimeConfig>>
 type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'>
 
 export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): CanonicalClient {
-  const artifact: unknown = createRequire(__filename)(config.renderModule)
+  const require = createRequire(__filename)
+  const managed = config.renderModule.endsWith('.json')
+    ? (require('@tmrxjd/platform/build-studio/renderer-integrity') as {
+      verifyManagedRenderer(root: string, receipt: string): { directory: string; module: string }
+    }).verifyManagedRenderer(process.cwd(), config.renderModule)
+    : undefined
+  const artifact: unknown = require(managed?.module ?? config.renderModule)
   if (!artifact || typeof artifact !== 'object' || !('createStudioRenderer' in artifact)
     || typeof artifact.createStudioRenderer !== 'function') throw new Error('Invalid canonical Build Studio renderer artifact.')
-  const client: unknown = artifact.createStudioRenderer({ origin: config.renderOrigin, modulePath: config.renderAssetPath })
+  const client: unknown = artifact.createStudioRenderer({ origin: config.renderOrigin, modulePath: config.renderAssetPath, ...(managed ? { directory: managed.directory } : {}) })
   if (!client || typeof client !== 'object' || !('prepare' in client) || typeof client.prepare !== 'function'
     || !('render' in client) || typeof client.render !== 'function') throw new Error('Invalid canonical Build Studio renderer client.')
   return client as CanonicalClient
@@ -28,23 +34,24 @@ export function installBuildStudioRuntime(input: {
   loadRenderer?: (config: Config) => CanonicalClient
 }) {
   const { config, client } = input
+  const guildIds = config.guildIds ?? [config.guildId]
   const { prepare, render,gameBackground } = (input.loadRenderer ?? loadCanonicalClient)(config)
   const backend = createBuildStudioFunction(config)
   const reserve = createBuildShareReservation(config.deliveryDirectory)
   const latest = config.latestExport ? createAppwriteLatestBuildExportLoader(config.latestExport) : undefined
   let stopped = false
   const ready = () => !stopped && client.isReady() && client.application?.id === config.applicationId
-    && client.guilds.cache.get(config.guildId)?.available === true
+    && guildIds.some(id => client.guilds.cache.get(id)?.available === true)
   let stopPolling: (() => void) | undefined
   const start = () => {
     if (!ready()) { input.onError(); return }
     input.onReady({
-      allowedGuildId: config.guildId, sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl,
+      allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
       latest, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,
     })
     const handle = createBuildStudioJobHandler({
-      client, backend, allowedGuildId: config.guildId, applicationId: config.applicationId,
-      siteBaseUrl: config.siteBaseUrl, reserve, ready,
+      client, backend, allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), applicationId: config.applicationId,
+      siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl, reserve, ready,
     })
     stopPolling = startBuildStudioJobPoller({ backend, applicationId: config.applicationId, handle, ready, onError: input.onError })
   }

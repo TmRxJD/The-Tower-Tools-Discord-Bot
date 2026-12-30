@@ -34,4 +34,30 @@ describe('Build Studio Dev configuration', () => {
     expect(() => readBuildStudioRuntimeConfig(app, { ...env, BUILD_STUDIO_FUNCTION_URL: 'https://username@example.test' })).toThrow()
     expect(() => readBuildStudioRuntimeConfig(app, { ...env, BUILD_STUDIO_RENDER_ORIGIN: 'https://remote.example.test' })).toThrow()
   })
+  it('permits explicitly scoped same-project Dev but still requires distinct Discord identities', () => {
+    const dev = { ...env, BUILD_STUDIO_MODE: 'dev', BUILD_STUDIO_DEV_SAME_PROJECT: 'true', BUILD_STUDIO_PRODUCTION_APPWRITE_PROJECT_ID: app.appwrite?.projectId }
+    expect(readBuildStudioRuntimeConfig(app, dev)?.guildIds).toEqual([app.discord.guildId])
+    expect(() => readBuildStudioRuntimeConfig(app, { ...dev, BUILD_STUDIO_DEV_SAME_PROJECT: undefined })).toThrow()
+    expect(() => readBuildStudioRuntimeConfig(app, { ...dev, BUILD_STUDIO_PROD_DISCORD_GUILD_IDS: app.discord.guildId })).toThrow()
+  })
+
+  it('requires explicit production enablement, exact app identity, and finite approved guild allowlist', () => {
+    const prodApp = { ...app, deploymentMode: 'prod', appwrite: { ...app.appwrite!, projectId: env.BUILD_STUDIO_PRODUCTION_APPWRITE_PROJECT_ID }, discord: { ...app.discord, clientId: env.CLIENT_ID, guildId: undefined } } as AppConfig
+    const prod = { ...env, BUILD_STUDIO_MODE: 'prod', BUILD_STUDIO_PROD_ENABLED: '1',
+      BUILD_STUDIO_PROD_DISCORD_APPLICATION_ID: env.CLIENT_ID,
+      BUILD_STUDIO_PROD_DISCORD_GUILD_IDS: env.GUILD_ID + ',100000000000000005',
+      BUILD_STUDIO_RENDERER_MODULE: undefined, BUILD_STUDIO_RENDER_ORIGIN: undefined, BUILD_STUDIO_RENDER_ASSET_PATH: undefined,
+    }
+    expect(readBuildStudioRuntimeConfig(prodApp, prod)).toMatchObject({
+      guildIds: [env.GUILD_ID, '100000000000000005'],
+      renderModule: resolve('.data/build-studio-renderer/current.json'),
+      renderOrigin: 'http://127.0.0.1/',
+    })
+    expect(readBuildStudioRuntimeConfig(prodApp, { ...prod, BUILD_STUDIO_PROD_ENABLED: undefined })).toBeUndefined()
+    for (const value of ['', '*', env.BUILD_STUDIO_DEV_DISCORD_GUILD_ID, env.GUILD_ID + ',' + env.GUILD_ID]) {
+      expect(() => readBuildStudioRuntimeConfig(prodApp, { ...prod, BUILD_STUDIO_PROD_DISCORD_GUILD_IDS: value })).toThrow()
+    }
+    expect(() => readBuildStudioRuntimeConfig(prodApp, { ...prod, BUILD_STUDIO_PROD_DISCORD_APPLICATION_ID: env.BUILD_STUDIO_DEV_DISCORD_APPLICATION_ID })).toThrow()
+  })
+
 })

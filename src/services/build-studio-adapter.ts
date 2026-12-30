@@ -6,7 +6,7 @@ import {
   type Client, type GuildTextBasedChannel,
 } from 'discord.js'
 import {
-  buildStudioSharePageUrl,
+  buildStudioSharePageUrl, buildStudioSharePreviewUrl,
   type StudioDelivery,
   type StudioPreparedPublication,
 } from '@tmrxjd/platform/tools/build-studio'
@@ -78,14 +78,21 @@ export function createBuildShareReservation(directory: string) {
   }
 }
 
+/** Every UI and delivery adapter uses the same bounded guild predicate. */
+export function isBuildGuildAllowed(guildId: string | null | undefined, allowedGuildId?: string, allowedGuildIds?: readonly string[]): boolean {
+  return (!allowedGuildId || guildId === allowedGuildId) && (!allowedGuildIds || (!!guildId && allowedGuildIds.includes(guildId)))
+}
+
 export function createBuildDiscordDelivery(input: {
   client: Client
   ownerId: string
   siteBaseUrl: string
+  functionPreviewUrl?: string
   allowedGuildId?: string
+  allowedGuildIds?: readonly string[]
   reserve: StudioDelivery['reserve']
 }): StudioDelivery {
-  const channelFor = (destination: string) => input.allowedGuildId && !destination.startsWith(input.allowedGuildId + '/')
+  const channelFor = (destination: string) => !isBuildGuildAllowed(destination.split('/')[0], input.allowedGuildId, input.allowedGuildIds)
     ? null : buildShareChannel(input.client, input.ownerId, destination)
   return {
     reserve: input.reserve,
@@ -93,7 +100,7 @@ export function createBuildDiscordDelivery(input: {
     async send({ key, destination, share, images }) {
       const channel = await channelFor(destination)
       if (!channel) throw new Error('Could not send to the destination.')
-      const url = buildStudioSharePageUrl(input.siteBaseUrl, share.code)
+      const url = input.functionPreviewUrl ? buildStudioSharePreviewUrl(input.functionPreviewUrl, share.code) : buildStudioSharePageUrl(input.siteBaseUrl, share.code)
       await channel.send({
         ...buildStudioDiscordMedia(images),
         content: url,

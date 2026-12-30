@@ -1,10 +1,10 @@
 import { ChannelType, PermissionFlagsBits, type Client } from 'discord.js'
 import type { BuildChoice } from './build-controls'
-import { buildShareChannel } from '../services/build-studio-adapter'
+import { buildShareChannel, isBuildGuildAllowed } from '../services/build-studio-adapter'
 
-export async function buildServers(client: Client, actor: string, allowedGuildId?: string): Promise<BuildChoice[]> {
+export async function buildServers(client: Client, actor: string, allowedGuildId?: string, allowedGuildIds?: readonly string[]): Promise<BuildChoice[]> {
   const choices: BuildChoice[] = []
-  const guilds = [...client.guilds.cache.values()].filter(guild => guild.available && (!allowedGuildId || guild.id === allowedGuildId))
+  const guilds = [...client.guilds.cache.values()].filter(guild => guild.available && isBuildGuildAllowed(guild.id, allowedGuildId, allowedGuildIds))
   for (let start = 0; start < guilds.length; start += 8) {
     const batch = await Promise.all(guilds.slice(start, start + 8).map(async guild => {
       const member = await guild.members.fetch({ user: actor, force: true }).catch(() => null)

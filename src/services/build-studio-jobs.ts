@@ -4,20 +4,23 @@ import {
   type StudioDiscordJob, type StudioDiscordResult, type StudioDelivery,
 } from '@tmrxjd/platform/tools/build-studio'
 import { buildChannels, buildServers } from '../commands/build-destinations'
-import { createBuildDiscordDelivery } from './build-studio-adapter'
+import { createBuildDiscordDelivery, isBuildGuildAllowed } from './build-studio-adapter'
 import type { BuildStudioFunction } from './build-studio-function'
 
 export function createBuildStudioJobHandler(input: {
   client: Client
   backend: BuildStudioFunction
-  allowedGuildId: string
+  allowedGuildId?: string
+  allowedGuildIds?: readonly string[]
   applicationId: string
   siteBaseUrl: string
+  functionPreviewUrl?: string
   reserve: StudioDelivery['reserve']
   now?: () => number
   ready?: () => boolean
 }) {
   const now = input.now ?? Date.now
+  if (!input.allowedGuildId && !input.allowedGuildIds?.length) throw new Error('Missing Build Studio guild allowlist.')
 
   return async (job: StudioDiscordJob): Promise<StudioDiscordResult> => {
     const expires = Date.parse(job.expiresAt)
@@ -34,10 +37,10 @@ export function createBuildStudioJobHandler(input: {
 
     const share = await read()
     if (request.action === 'guilds') {
-      const choices = await buildServers(input.client, job.discordUserId, input.allowedGuildId)
+      const choices = await buildServers(input.client, job.discordUserId, input.allowedGuildId, input.allowedGuildIds)
       return { status: 'choices', choices: choices.slice(0, 1000) }
     }
-    if (request.guildId !== input.allowedGuildId) return { status: 'error', error: 'permissions' }
+    if (!request.guildId || !isBuildGuildAllowed(request.guildId, input.allowedGuildId, input.allowedGuildIds)) return { status: 'error', error: 'permissions' }
     if (request.action === 'channels') {
       const choices = await buildChannels(input.client, job.discordUserId, request.guildId)
       return { status: 'choices', choices: choices.slice(0, 1000) }
@@ -45,8 +48,8 @@ export function createBuildStudioJobHandler(input: {
     if (!request.channelId) return { status: 'error', error: 'permissions' }
     const destination = request.guildId + '/' + request.channelId
     const delivery = createBuildDiscordDelivery({
-      client: input.client, ownerId: job.discordUserId, siteBaseUrl: input.siteBaseUrl,
-      allowedGuildId: input.allowedGuildId, reserve: input.reserve,
+      client: input.client, ownerId: job.discordUserId, siteBaseUrl: input.siteBaseUrl, functionPreviewUrl: input.functionPreviewUrl,
+      allowedGuildId: input.allowedGuildId, allowedGuildIds: input.allowedGuildIds, reserve: input.reserve,
     })
     if (!await delivery.authorize(job.discordUserId, destination)) return { status: 'error', error: 'permissions' }
     // Reuse the confirmed-publication state machine. This publication already exists,

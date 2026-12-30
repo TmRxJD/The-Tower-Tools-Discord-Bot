@@ -13,12 +13,12 @@ const guildId = '100000000000000003', channelId = '100000000000000004', threadId
 const end = () => new Date(Date.now() + 120_000).toISOString()
 const config = {
   functionUrl: 'https://functions.example.test/studio', token: 'fixture-token', siteBaseUrl: 'https://tracker.example.test',
-  guildId, applicationId, deliveryDirectory: 'unused', sdkVersion: '0.14.2-dev.1', renderOrigin: 'http://localhost:9000',
+  guildId, guildIds:[guildId], applicationId, deliveryDirectory: 'unused', sdkVersion: '0.14.2-dev.1', renderOrigin: 'http://localhost:9000',
   renderAssetPath: '/assets/studio.js', renderModule: 'unused', latestExport: undefined,
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUm8AAAAASUVORK5CYII=', 'base64')
 
-function harness() {
+function harness(allowedGuildIds?: string[], functionPreviewUrl?: string) {
   const damage = getLabResearchCatalog().find(stat => stat.displayName === 'Damage')!
   const research = Array<number>(damage.index + 1).fill(0)
   research[damage.index] = 12
@@ -78,7 +78,7 @@ function harness() {
     claimed.add(key)
     return true
   })
-  const handle = createBuildStudioJobHandler({ ...config, allowedGuildId: guildId, client, backend, reserve })
+  const handle = createBuildStudioJobHandler({ ...config, allowedGuildId: allowedGuildIds ? undefined : guildId, allowedGuildIds, functionPreviewUrl, client, backend, reserve })
   return { handle, backend, client, job, transport, send, reserve, revoke: () => { active = false },
     relink: () => { linked = 'other-owner' }, revokePermission: () => { allowed = false }, revokePrivateAccess: () => { privateAccess = false } }
 }
@@ -95,6 +95,12 @@ describe('outbound Build Studio delivery', () => {
       enforceNonce: true, content: 'https://tracker.example.test/builds?code=ABC123',
       files: [{ attachment: png, name: 'build-1.png' }],
     })
+  })
+
+  it('shares the public Function preview URL for browser-equivalent unfurls', async () => {
+    const h = harness([guildId], 'https://functions.example.test/studio/')
+    expect(await h.handle(h.job)).toEqual({status:'sent'})
+    expect(h.send.mock.calls[0][0]).toMatchObject({content:'https://functions.example.test/studio/preview/ABC123'})
   })
 
   it('rechecks permission and owner after a durable reservation, and rejects stale or mismatched jobs', async () => {
@@ -128,6 +134,21 @@ describe('outbound Build Studio delivery', () => {
       status: 'error', error: 'permissions',
     })
     expect(h.send).not.toHaveBeenCalled()
+  })
+
+  it('enforces the same finite production guild allowlist on picker, channels and send', async () => {
+    const allowedOther = '100000000000000007', blocked = '100000000000000008'
+    const h = harness([guildId, allowedOther])
+    const source = h.client.guilds.cache.get(guildId)!
+    h.client.guilds.cache.set(allowedOther, { ...source, id: allowedOther, name: 'Other' } as unknown as typeof source)
+    h.client.guilds.cache.set(blocked, { ...source, id: blocked, name: 'Blocked' } as unknown as typeof source)
+    expect(await h.handle({ ...h.job, request: { action: 'guilds', code } })).toEqual({
+      status: 'choices', choices: [{ id: guildId, title: 'Dev' }, { id: allowedOther, title: 'Other' }],
+    })
+    expect(await h.handle({ ...h.job, request: { action: 'channels', code, guildId: blocked } })).toEqual({status:'error',error:'permissions'})
+    expect(await h.handle({ ...h.job, request: { action: 'send', code, guildId: blocked, channelId } })).toEqual({status:'error',error:'permissions'})
+    expect(h.send).not.toHaveBeenCalled()
+    expect(await h.handle(h.job)).toEqual({status:'sent'})
   })
 
   it('polls serially only while ready and stops scheduling on shutdown', async () => {

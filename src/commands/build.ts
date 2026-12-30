@@ -3,7 +3,7 @@ import { escapeMarkdown, MessageFlags, SlashCommandBuilder, type Attachment, typ
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend } from '@tmrxjd/platform/tools/build-studio'
 import type { CommandModule } from '../core/command-types'
 import type { ToolsBotClient } from '../core/tools-bot-client'
-import { buildShareChannel, buildStudioDiscordMedia, createBuildDiscordDelivery } from '../services/build-studio-adapter'
+import { buildShareChannel, buildStudioDiscordMedia, createBuildDiscordDelivery, isBuildGuildAllowed } from '../services/build-studio-adapter'
 import { readBuildExportAttachment } from '../services/build-studio-adapter-source'
 import { buildControls, type BuildChoice } from './build-controls'
 import { buildChannels, buildServers } from './build-destinations'
@@ -22,7 +22,9 @@ const data = new SlashCommandBuilder().setName('build').setDescription('Create a
 export interface BuildCommandRuntime {
   sdkVersion: string
   siteBaseUrl: string
+  functionPreviewUrl?: string
   allowedGuildId?: string
+  allowedGuildIds?: readonly string[]
   /** Resolve only the invoking owner’s authorized latest export. */
   latest?(ownerId: string): Promise<Uint8Array | undefined>
   readUpload?(attachment: Attachment): Promise<Uint8Array>
@@ -47,7 +49,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
     async execute(interaction) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral })
       const dependencies = getRuntime()
-      if (!dependencies || (dependencies.allowedGuildId && interaction.guildId !== dependencies.allowedGuildId)) {
+      if (!dependencies || !isBuildGuildAllowed(interaction.guildId, dependencies.allowedGuildId, dependencies.allowedGuildIds)) {
         await interaction.editReply('Build previews are currently unavailable.')
         return
       }
@@ -86,7 +88,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code,artwork) : Promise.resolve([]),
       })
       const delivery = createBuildDiscordDelivery({
-        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, allowedGuildId: dependencies.allowedGuildId, reserve: dependencies.reserveDelivery,
+        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery,
       })
 
       type Screen = 'cards' | 'contents' | 'options' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
@@ -259,7 +261,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             }
           }
           if (action === 'servers') {
-            state.choices = await buildServers(client, ownerId, dependencies.allowedGuildId)
+            state.choices = await buildServers(client, ownerId, dependencies.allowedGuildId, dependencies.allowedGuildIds)
             show('servers')
             if (!state.choices.length) note = 'No eligible servers found.'
           }
@@ -275,7 +277,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if (action === 'share' && state.preview && state.destination) {
             const outcome = await publication.confirm(ownerId, state.preview.previewId, state.destination, delivery)
             collector.stop(outcome)
-            const url = platform.buildStudioSharePageUrl(dependencies.siteBaseUrl, state.preview.code)
+            const url = dependencies.functionPreviewUrl ? platform.buildStudioSharePreviewUrl(dependencies.functionPreviewUrl, state.preview.code) : platform.buildStudioSharePageUrl(dependencies.siteBaseUrl, state.preview.code)
             await interaction.editReply({
               content: outcome === 'sent' ? 'Shared to ' + state.label + '\n' + url : 'This share was already attempted.',
               components: [],
