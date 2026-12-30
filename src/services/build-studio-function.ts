@@ -1,6 +1,6 @@
 import { createStudioDevExecutionTransport, type StudioDevExecutionConfig } from './build-studio-function-execution'
 import {
-  BUILD_STUDIO_MAX_CANVAS_DIMENSION, BUILD_STUDIO_MAX_CANVAS_PIXELS, BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioShareAssetUrl,
+  buildStudioCodesEqual, BUILD_STUDIO_MAX_CANVAS_DIMENSION, BUILD_STUDIO_MAX_CANVAS_PIXELS, BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioShareAssetUrl,
   buildStudioBotOwnerResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema, buildStudioShareListResponseSchema,
   type BuildStudioCommand, type StudioPublicationBackend,
 } from '@tmrxjd/platform/tools/build-studio'
@@ -46,7 +46,7 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
 
   async function read(discordUserId: string, code: string) {
     const { share } = buildStudioShareResponseSchema.parse(await command({ action: 'bot-read', discordUserId, code }))
-    if (share.code !== code || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
+    if (!buildStudioCodesEqual(share.code,code) || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
     return share
   }
 
@@ -60,7 +60,9 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       return buildStudioShareListResponseSchema.parse(await command({ action: 'bot-list', discordUserId, ...(cursor ? { cursor } : {}) }))
     },
     async cover(code: string, discordUserId?: string) {
-      if (execution && (!discordUserId || !(await read(discordUserId, code)).pngAvailable)) throw new Error('Build cover is unavailable.')
+      const stored = execution && discordUserId ? await read(discordUserId, code) : undefined
+      if (execution && !stored?.pngAvailable) throw new Error('Build cover is unavailable.')
+      if (stored) code = stored.code
       let imageUrl: string
       if (execution) {
         const result = await execution.imageUrl(code)

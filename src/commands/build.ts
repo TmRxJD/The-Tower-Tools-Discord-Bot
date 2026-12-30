@@ -1,4 +1,4 @@
-import { BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES } from '@tmrxjd/platform/tools/build-studio'
+import { buildStudioCodesEqual, BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
 import { EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ChatInputCommandInteraction, type ModalSubmitInteraction, type ButtonInteraction } from 'discord.js'
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
@@ -375,7 +375,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       }
       async function openExisting(code: string) {
         const share = await dependencies!.readPublished!(ownerId, code)
-        if (share.code !== code || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
+        if (!buildStudioCodesEqual(share.code,code) || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
         const image = share.pngAvailable && dependencies!.publishedCover ? await dependencies!.publishedCover(share.code, ownerId) : undefined
         existingShare = share
         state.preview = { code: share.code, snapshot: share.snapshot, images: image ? [{ boardId: 'cover', png: image }] : [], previewId: 'existing:' + share.code, revision: 0 }

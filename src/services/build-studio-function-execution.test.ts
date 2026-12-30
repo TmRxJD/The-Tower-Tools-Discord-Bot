@@ -86,6 +86,19 @@ describe('isolated Dev normal-session execution transport',()=>{
     expect(reads).toHaveLength(2)
     expect(reads.every(([,body])=>JSON.parse(body).discordUserId===discord)).toBe(true)
   })
+  it('resolves short codes case-insensitively but validates the exact stored image ID and legacy spelling',async()=>{
+    const storedCode='AbC123',storedShare={...share,code:storedCode}
+    const storedImage=imageUrl.replace('/'+code+'/view','/'+storedCode+'/view')
+    sdk.execute.mockImplementation(async(_id,_body,_async,_path,method)=>method==='GET'?completed({url:storedImage}):completed({share:storedShare}))
+    const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
+    expect((await backend.read(discord,'abc123')).code).toBe(storedCode)
+    expect(await backend.cover('ABC123',discord)).toEqual(png)
+    expect(request).toHaveBeenCalledExactlyOnceWith(storedImage,expect.objectContaining({redirect:'error'}))
+    expect(sdk.execute.mock.calls.some(([,_,__,path,method])=>path==='/s/'+storedCode+'/image-url'&&method==='GET')).toBe(true)
+    sdk.execute.mockResolvedValue(completed({share:{...share,code:'AbC123xyz456'}}))
+    await expect(backend.read(discord,'ABC123XYZ456')).rejects.toThrow('Build unavailable')
+  })
   it.each([imageUrl.replace('public-api.example','untrusted.example'),imageUrl.replace('/build-studio-dev-png/','/build-studio-prod-png/'),imageUrl.replace('project=dev-project','project=production'),imageUrl+'&other=1'])('rejects unconfigured image addresses before a file request',async url=>{
     sdk.execute.mockImplementation(async(_id,_body,_async,_path,method)=>method==='GET'?completed({url}):completed({share}))
     const request=vi.fn()
