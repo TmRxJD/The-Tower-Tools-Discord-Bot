@@ -34,6 +34,7 @@ export interface BuildCommandRuntime {
   render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
   gameBackground?(id: string): Promise<StudioGameArtwork>
   reserveDelivery: StudioDelivery['reserve']
+  allowDeliveryDestination?: (destination: string) => boolean
 }
 
 let runtime: BuildCommandRuntime | undefined
@@ -90,7 +91,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code,artwork) : Promise.resolve([]),
       })
       const delivery = createBuildDiscordDelivery({
-        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery,
+        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery, allowDestination: dependencies.allowDeliveryDestination,
       })
 
       type Screen = 'cards' | 'contents' | 'options' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'

@@ -1,0 +1,58 @@
+name: Run isolated Build Studio Dev acceptance
+on:
+  push:
+    branches: ['platform-registry-check/build-studio-dev-20261230']
+    paths:
+      - '.github/workflows/deploy-build-studio-dev.yml'
+      - 'scripts/prepare-build-studio-dev-runner.mjs'
+      - 'src/scripts/run-build-studio-dev.ts'
+      - 'src/services/build-studio-runtime-config.ts'
+      - 'src/services/build-studio-function-execution.ts'
+concurrency:
+  group: toolsbot-build-studio-dev-only
+  cancel-in-progress: false
+permissions:
+  contents: read
+  packages: read
+jobs:
+  isolated-acceptance:
+    if: github.repository == 'TmRxJD/The-Tower-Tools-Discord-Bot'
+    runs-on: toolsbot-dev
+    environment: development
+    timeout-minutes: 25
+    env:
+      CI: 'true'
+      TMRXJD_PLATFORM_MODE: registry
+      DEPLOYMENT_MODE: dev
+      BUILD_STUDIO_MODE: dev
+      TOOLSBOT_ENV_DIR: D:/Actions/ToolsBot-Dev/private
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.8.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.20.0
+          registry-url: https://registry.npmjs.org
+          scope: '@tmrxjd'
+      - name: Verify exclusive Dev runner and exact pushed revision
+        run: node scripts/prepare-build-studio-dev-runner.mjs --preflight
+      - name: Verify immutable approved release
+        run: node scripts/check-build-studio-dev-release.mjs
+      - name: Install exact registry dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Verify installed canonical renderer entry points
+        run: node scripts/check-build-studio-dev-release.mjs --installed
+      - name: Install browser and prepare canonical private renderer
+        run: |
+          pnpm exec playwright install chromium
+          node scripts/prepare-build-studio-dev-runner.mjs --prepare
+      - name: Compile exact revision
+        run: pnpm run build
+      - name: Wait for exact approved Dev Function test deadline
+        run: node scripts/prepare-build-studio-dev-runner.mjs --wait
+      - name: Register only Dev build and serve one bounded acceptance session
+        run: node dist/scripts/run-build-studio-dev.js

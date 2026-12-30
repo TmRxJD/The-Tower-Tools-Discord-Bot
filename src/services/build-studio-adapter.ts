@@ -91,15 +91,16 @@ export function createBuildDiscordDelivery(input: {
   allowedGuildId?: string
   allowedGuildIds?: readonly string[]
   reserve: StudioDelivery['reserve']
+  allowDestination?: (destination: string) => boolean
 }): StudioDelivery {
-  const channelFor = (destination: string) => !isBuildGuildAllowed(destination.split('/')[0], input.allowedGuildId, input.allowedGuildIds)
+  const channelFor = (destination: string) => input.allowDestination?.(destination) === false || !isBuildGuildAllowed(destination.split('/')[0], input.allowedGuildId, input.allowedGuildIds)
     ? null : buildShareChannel(input.client, input.ownerId, destination)
   return {
     reserve: input.reserve,
     authorize: async (owner, destination) => owner === input.ownerId && !!await channelFor(destination),
     async send({ key, destination, share, images }) {
       const channel = await channelFor(destination)
-      if (!channel) throw new Error('Could not send to the destination.')
+      if (!channel || input.allowDestination?.(destination) === false) throw new Error('Could not send to the destination.')
       const url = input.functionPreviewUrl ? buildStudioSharePreviewUrl(input.functionPreviewUrl, share.code) : buildStudioSharePageUrl(input.siteBaseUrl, share.code)
       await channel.send({
         ...buildStudioDiscordMedia(images),

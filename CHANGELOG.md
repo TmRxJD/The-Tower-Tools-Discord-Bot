@@ -1,5 +1,7 @@
 ## Unreleased - Build Studio
 
+- Add an exact-runner, exact-Dev-identity guest execution option for the approved short acceptance window, without creating a service account or using a project key.
+
 - Prepare an explicitly isolated Dev Function transport using a verified normal service session and existing bot bearer, with owner-checked PNG delivery. No project execution API key is used.
 
 - Add a private /build editor and explicit destination confirmation using the shared Build Studio preview and publication contract.

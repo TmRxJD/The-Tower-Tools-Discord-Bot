@@ -25,3 +25,11 @@ Task: parent Build Studio delegation on 2026-12-30, SDK-only Dev transport using
 - No actual service account/session/provider execution, command registration, Discord send or runner startup occurred.
 
 The local adapter is ready for sidecar integration; ownership of runner/identity provisioning stays with the parent and assigned sidecar. Do not infer live /build acceptance from transport-only local tests. Existing custom uploads and attachment/render size policies are unchanged.
+
+## Bounded guest acceptance override (2026-12-30)
+
+For the approved 15-minute sandbox only, BUILD_STUDIO_DEV_GUEST_EXECUTION_TEST_ONLY=1 plus SDK_ONLY and the shared BUILD_STUDIO_DEV_GUEST_UNTIL select credential-free execution. No Account call, session, project key or latest-export key is allowed. Exact project 68190de700097b8f59df, Function build-studio-dev-links, Dev application 1442568481227673666 and guild 1442569793948352574 are pinned. The dedicated JD-PC runner, exact safe branch, self-hosted Windows context and deadline are checked before every execution. Normal-session and production paths remain available and unchanged. This override alone permits missing production guild IDs; it still requires distinct verified production/Dev application IDs.
+
+The integrated sidecar workflow prepares the pinned canonical renderer, waits up to five minutes for the independent ephemeral bearer/approved actor/owner/deadline, and then serves only /build in #dev-announcements (1469298903508717628) until that deadline. It runs no website poller or unrelated scheduler. The Function independently denies anonymous reads and the temporary bearer at expiry; verified owner operations continue. On rollback, restore owner-only Function execute ACL before clearing the temporary-mode flag/deadline. A mode flag must never be cleared while guest execute access is still enabled.
+
+Focused guest/normal transport, runner guards, existing job permissions and runtime-config checks: 49 pass. New runner preparer syntax and targeted TypeScript/lint are checked locally. No runner start, permission change, Appwrite call, registration or Discord send is part of this checkpoint.

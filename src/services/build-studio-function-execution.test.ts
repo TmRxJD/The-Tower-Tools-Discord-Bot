@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BUILD_STUDIO_MAX_RESPONSE_BYTES, createStudioDraft, previewBuildStudioToolExport } from '@tmrxjd/platform/tools/build-studio'
 import { createStudioDevExecutionTransport } from './build-studio-function-execution'
 import { createBuildStudioFunction } from './build-studio-function'
+import { STUDIO_GUEST_TEST } from './build-studio-guest-test'
 
 const sdk = vi.hoisted(() => ({ account:vi.fn(), execute:vi.fn(), session:vi.fn(), endpoint:vi.fn(), project:vi.fn() }))
 vi.mock('node-appwrite',()=>({
@@ -17,7 +18,25 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 const imageUrl=config.publicStorageEndpoint+'/storage/buckets/build-studio-dev-png/files/'+code+'/view?project='+config.projectId+'&token='+('a'.repeat(40))
 beforeEach(()=>{vi.clearAllMocks();sdk.account.mockResolvedValue({$id:config.serviceUserId});sdk.execute.mockResolvedValue(completed({ownerId:'qa-owner'}))})
 
+afterEach(()=>{vi.unstubAllEnvs();vi.useRealTimers()})
+
 describe('isolated Dev normal-session execution transport',()=>{
+  it('uses no Account, session or key during the exact bounded guest runner test, retaining the independent bearer',async()=>{
+    const guestUntil=new Date(Date.now()+10*60_000).toISOString()
+    const env={BUILD_STUDIO_DEV_GUEST_EXECUTION_TEST_ONLY:'1',BUILD_STUDIO_DEV_GUEST_UNTIL:guestUntil,BUILD_STUDIO_DEV_SDK_ONLY:'true',BUILD_STUDIO_MODE:'dev',DEPLOYMENT_MODE:'dev',
+      GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'push',GITHUB_REPOSITORY:STUDIO_GUEST_TEST.repository,GITHUB_REF:STUDIO_GUEST_TEST.branch,GITHUB_RUN_ID:'123',GITHUB_SHA:'a'.repeat(40),
+      RUNNER_NAME:STUDIO_GUEST_TEST.runner,RUNNER_OS:'Windows',RUNNER_ENVIRONMENT:'self-hosted',COMPUTERNAME:'JD-PC',TOOLSBOT_ENV_DIR:'D:/Actions/ToolsBot-Dev/private'}
+    for(const [key,value] of Object.entries(env))vi.stubEnv(key,value)
+    const transport=createStudioDevExecutionTransport({endpoint:'https://appwrite.athyen.pl/v1',publicStorageEndpoint:'https://appwrite.the-tower-run-tracker.com/v1',
+      projectId:STUDIO_GUEST_TEST.projectId,functionId:'build-studio-dev-links',applicationId:STUDIO_GUEST_TEST.applicationId,guildId:STUDIO_GUEST_TEST.guildId,guestExecutionTestOnly:true,guestUntil},token)
+    await transport.command({action:'bot-owner',discordUserId:discord})
+    expect(sdk.session).not.toHaveBeenCalled();expect(sdk.account).not.toHaveBeenCalled()
+    expect(sdk.execute).toHaveBeenCalledExactlyOnceWith('build-studio-dev-links',JSON.stringify({action:'bot-owner',discordUserId:discord}),false,'/','POST',{authorization:'Bearer '+token})
+    vi.useFakeTimers();vi.setSystemTime(new Date(guestUntil))
+    await expect(transport.command({action:'bot-owner',discordUserId:discord})).rejects.toThrow('restricted')
+    expect(sdk.execute).toHaveBeenCalledOnce()
+  })
+
   it('uses a verified normal service session, fixed Function and independent bot bearer, without a project key',async()=>{
     const transport=createStudioDevExecutionTransport(config,token)
     const response=await transport.command({action:'bot-owner',discordUserId:discord})

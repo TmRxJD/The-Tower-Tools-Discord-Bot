@@ -31,6 +31,7 @@ export function installBuildStudioRuntime(input: {
   config: Config
   onReady: (runtime: BuildCommandRuntime) => void
   onError: () => void
+  pollJobs?: boolean
   loadRenderer?: (config: Config) => CanonicalClient
 }) {
   const { config, client } = input
@@ -49,6 +50,7 @@ export function installBuildStudioRuntime(input: {
       allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
       latest, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,
     })
+    if(input.pollJobs===false)return
     const handle = createBuildStudioJobHandler({
       client, backend, allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), applicationId: config.applicationId,
       siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl, reserve, ready,

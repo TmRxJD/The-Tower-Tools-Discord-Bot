@@ -1,15 +1,18 @@
 import { Account, Client, ExecutionMethod, Functions } from 'node-appwrite'
 import { z } from 'zod'
+import { requireStudioGuestTestContext } from './build-studio-guest-test'
 import { BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioCodeSchema, buildStudioCommandSchema } from '@tmrxjd/platform/tools/build-studio'
 
-export interface StudioDevExecutionConfig {
+type StudioDevExecutionBase = {
   endpoint: string
   publicStorageEndpoint: string
   projectId: string
   functionId: 'build-studio-dev-links'
-  serviceUserId: string
-  session: string
 }
+export type StudioDevExecutionConfig = StudioDevExecutionBase & (
+  | { guestExecutionTestOnly: true; applicationId: string; guildId: string; guestUntil: string; session?: never; serviceUserId?: never }
+  | { guestExecutionTestOnly?: false; serviceUserId: string; session: string }
+)
 
 const executionSchema = z.object({
   status: z.literal('completed'),
@@ -33,14 +36,21 @@ export function createStudioDevExecutionTransport(config: StudioDevExecutionConf
     || endpoint.username || endpoint.password || endpoint.search || endpoint.hash
     || publicStorage.protocol !== 'https:' || publicStorage.username || publicStorage.password || publicStorage.search || publicStorage.hash
     || publicStorage.pathname.replace(/\/$/, '') !== endpoint.pathname.replace(/\/$/, '')
-    || !config.projectId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/.test(config.serviceUserId)
-    || config.session.length < 32 || config.session.length > 4096 || /\s/.test(config.session)
+    || !config.projectId
     || token.length < 32 || token.length > 256 || /\s/.test(token)) throw new Error('Invalid isolated Dev execution configuration.')
-  const client = new Client().setEndpoint(endpoint.href.replace(/\/$/, '')).setProject(config.projectId).setSession(config.session)
-  const account = new Account(client), functions = new Functions(client)
+  const client = new Client().setEndpoint(endpoint.href.replace(/\/$/, '')).setProject(config.projectId)
+  let account: Account | undefined
+  if (config.guestExecutionTestOnly) requireStudioGuestTestContext(config)
+  else {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/.test(config.serviceUserId) || config.session.length < 32 || config.session.length > 4096 || /\s/.test(config.session)) throw new Error('Invalid Dev service session configuration.')
+    client.setSession(config.session)
+    account = new Account(client)
+  }
+  const functions = new Functions(client)
   let identity: Promise<void> | undefined
   async function verifyIdentity() {
-    identity ??= boundedExecution(account.get()).then(result => {
+    if (config.guestExecutionTestOnly) { requireStudioGuestTestContext(config); return }
+    identity ??= boundedExecution(account!.get()).then(result => {
       if (z.object({ $id: z.literal(config.serviceUserId) }).safeParse(result).success !== true) {
         throw new Error('The Dev execution session belongs to a different service identity.')
       }
