@@ -48,6 +48,12 @@ describe('isolated Dev normal-session execution transport',()=>{
     expect(sdk.execute).toHaveBeenLastCalledWith('build-studio-dev-links','',false,'/s/'+code+'/image-url','GET',{authorization:'Bearer '+token})
     expect(sdk.account).toHaveBeenCalledOnce()
   })
+  it('lists only through the existing bearer-linked owner endpoint, with validated cursor', async()=>{
+    sdk.execute.mockResolvedValue(completed({shares:[],nextCursor:null}))
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token})
+    expect(await backend.list(discord,code)).toEqual({shares:[],nextCursor:null})
+    expect(sdk.execute).toHaveBeenCalledExactlyOnceWith('build-studio-dev-links',JSON.stringify({action:'bot-list',discordUserId:discord,cursor:code}),false,'/','POST',{authorization:'Bearer '+token})
+  })
   it('refuses the wrong or expired service identity without executing a Function or exposing SDK errors',async()=>{
     sdk.account.mockResolvedValueOnce({$id:'qa-owner'}).mockRejectedValueOnce(new Error(config.session))
     for(let i=0;i<2;i++){

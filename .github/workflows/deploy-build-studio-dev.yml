@@ -9,6 +9,10 @@ on:
       - 'src/scripts/command-registration-state.ts'
       - 'src/services/build-studio-runtime-config.ts'
       - 'src/services/build-studio-function-execution.ts'
+      - 'src/commands/build.ts'
+      - 'src/services/build-studio-adapter-source.ts'
+      - 'src/services/build-studio-function.ts'
+      - 'src/services/build-studio-runtime.ts'
 concurrency:
   group: toolsbot-build-studio-dev-only
   cancel-in-progress: false

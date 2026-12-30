@@ -29,8 +29,10 @@ async function run(){
   const done=new Promise<void>(resolve=>{finish=resolve});const shutdown=()=>finish();process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown)
   try{
     client.on(Events.InteractionCreate,async interaction=>{
-      if((!interaction.isChatInputCommand()&&!interaction.isAutocomplete())||interaction.commandName!=='build'||interaction.guildId!==guildId||interaction.channelId!==channelId||interaction.user.id!==actor||!active())return
-      try{if(interaction.isAutocomplete())await buildCommand.autocomplete?.(interaction);else await buildCommand.execute(interaction)}catch{if(interaction.isChatInputCommand()&&interaction.isRepliable())try{if(interaction.deferred||interaction.replied)await interaction.editReply('Dev Build Studio acceptance unavailable.');else await interaction.reply({content:'Dev Build Studio acceptance unavailable.',flags:MessageFlags.Ephemeral})}catch{/* A failed private error reply must not escape the scoped Dev handler. */}}
+      if(!interaction.isChatInputCommand()||interaction.commandName!=='build'||interaction.user.id!==actor)return
+      if(interaction.guildId!==guildId||interaction.channelId!==channelId||!active()){console.warn('Dev /build ignored: approved guild, channel or deadline mismatch.');return}
+      console.log('Dev /build received from approved actor and channel.')
+      try{await buildCommand.execute(interaction);console.log('Dev /build entry acknowledged.')}catch{console.warn('Dev /build entry failed.');if(interaction.isChatInputCommand()&&interaction.isRepliable())try{if(interaction.deferred||interaction.replied)await interaction.editReply('Dev Build Studio acceptance unavailable.');else await interaction.reply({content:'Dev Build Studio acceptance unavailable.',flags:MessageFlags.Ephemeral})}catch{/* A failed private error reply must not escape the scoped Dev handler. */}}
     })
     const ready=new Promise<void>((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('Dev bot readiness timed out.')),30000);client.once(Events.ClientReady,()=>{clearTimeout(t);resolve()})})
     await client.login(app.discord.token);await ready

@@ -1,7 +1,7 @@
 import { createStudioDevExecutionTransport, type StudioDevExecutionConfig } from './build-studio-function-execution'
 import {
   BUILD_STUDIO_MAX_CANVAS_DIMENSION, BUILD_STUDIO_MAX_CANVAS_PIXELS, BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioShareAssetUrl,
-  buildStudioBotOwnerResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema,
+  buildStudioBotOwnerResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema, buildStudioShareListResponseSchema,
   type BuildStudioCommand, type StudioPublicationBackend,
 } from '@tmrxjd/platform/tools/build-studio'
 import { studioSelectedArtwork, type StudioArtworkBytes } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
@@ -56,6 +56,9 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       return buildStudioBotOwnerResponseSchema.parse(await command({ action: 'bot-owner', discordUserId })).ownerId
     },
     read,
+    async list(discordUserId: string, cursor?: string) {
+      return buildStudioShareListResponseSchema.parse(await command({ action: 'bot-list', discordUserId, ...(cursor ? { cursor } : {}) }))
+    },
     async cover(code: string, discordUserId?: string) {
       if (execution && (!discordUserId || !(await read(discordUserId, code)).pngAvailable)) throw new Error('Build cover is unavailable.')
       let imageUrl: string

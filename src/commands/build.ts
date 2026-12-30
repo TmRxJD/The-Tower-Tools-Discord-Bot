@@ -1,11 +1,12 @@
 import { BUILD_STUDIO_DEFAULT_GLASS_OPACITY } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
-import { escapeMarkdown, MessageFlags, SlashCommandBuilder, type Attachment, type ChatInputCommandInteraction } from 'discord.js'
-import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend } from '@tmrxjd/platform/tools/build-studio'
+import { escapeMarkdown, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ChatInputCommandInteraction } from 'discord.js'
+import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
 import type { CommandModule } from '../core/command-types'
 import type { ToolsBotClient } from '../core/tools-bot-client'
 import { buildShareChannel, buildStudioDiscordMedia, createBuildDiscordDelivery, isBuildGuildAllowed } from '../services/build-studio-adapter'
-import { readBuildExportAttachment } from '../services/build-studio-adapter-source'
+import { BuildExportAttachmentError, readBuildExportAttachment } from '../services/build-studio-adapter-source'
+import { logger } from '../core/logger'
 import { buildControls, type BuildChoice } from './build-controls'
 import { buildChannels, buildServers } from './build-destinations'
 import { BUILD_STUDIO_BOARD_SURFACES } from '@tmrxjd/platform/tools/build-studio/build-studio-surfaces'
@@ -14,11 +15,7 @@ import type { StudioArtworkBytes,StudioGameArtwork } from '@tmrxjd/platform/tool
 
 const TTL = 10 * 60_000
 const domains = { cards: 'Cards', modules: 'Modules', workshop: 'Workshop', bots: 'Bots' }
-const data = new SlashCommandBuilder().setName('build').setDescription('Create a build collage')
-  .addAttachmentOption(option => option.setName('export').setDescription('Official tool_export.json'))
-  .addStringOption(option => option.setName('name').setDescription('Build name').setMinLength(1).setMaxLength(48))
-  .addStringOption(option => option.setName('style').setDescription('Board cards').addChoices(...BUILD_STUDIO_BOARD_SURFACES))
-  .addStringOption(option => option.setName('background').setDescription('Game background artwork').setAutocomplete(true))
+const data = new SlashCommandBuilder().setName('build').setDescription('Create or share a build collage')
 
 export interface BuildCommandRuntime {
   sdkVersion: string
@@ -29,6 +26,9 @@ export interface BuildCommandRuntime {
   /** Resolve only the invoking owner’s authorized latest export. */
   latest?(ownerId: string): Promise<Uint8Array | undefined>
   readUpload?(attachment: Attachment): Promise<Uint8Array>
+  listPublished?(ownerId: string, cursor?: string): Promise<{ shares: BuildStudioShareSummary[]; nextCursor: string | null }>
+  readPublished?(ownerId: string, code: string): Promise<BuildStudioShare>
+  publishedCover?(code: string, ownerId: string): Promise<Uint8Array>
   backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
   prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[]): Promise<BuildStudioSnapshot>
   render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
@@ -43,10 +43,6 @@ export function configureBuildCommand(next: BuildCommandRuntime) { runtime = nex
 export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undefined): CommandModule<ChatInputCommandInteraction> {
   return {
     data: data.toJSON(),
-    async autocomplete(interaction) {
-      const query=String(interaction.options.getFocused()).toLowerCase()
-      await interaction.respond(STUDIO_GAME_BACKGROUNDS.filter(image=>image.label.toLowerCase().includes(query)).slice(0,25).map(image=>({name:image.label,value:image.id})))
-    },
     skipAppwriteIdentityResolution: true,
     async execute(interaction) {
       await interaction.deferReply({ flags: MessageFlags.Ephemeral })
@@ -56,32 +52,23 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         return
       }
       const ownerId = interaction.user.id
-      const attachment = interaction.options.getAttachment('export')
       const platform = await import('@tmrxjd/platform/tools/build-studio')
-      let source: ReturnType<typeof platform.previewBuildStudioToolExport>
-      try {
-        const bytes = attachment ? await (dependencies.readUpload ?? readBuildExportAttachment)(attachment) : await dependencies.latest?.(ownerId)
-        if (!bytes) {
-          await interaction.editReply('Attach your tool_export.json to /build.')
-          return
+      let draft: ReturnType<typeof platform.createStudioDraft>
+      let existingShare: BuildStudioShare | undefined
+      const artwork: StudioArtworkBytes[] = []
+      async function importSource(attachment?: Attachment) {
+        let bytes: Uint8Array | undefined
+        try { bytes = attachment ? await (dependencies!.readUpload ?? readBuildExportAttachment)(attachment) : await dependencies!.latest?.(ownerId) }
+        catch (error) {
+          const category = error instanceof BuildExportAttachmentError ? error.category : 'source-unavailable'
+          logger.warn('Build Studio source unavailable: ' + category)
+          return category === 'attachment-size' ? 'Choose a tool_export.json of 10 MiB or less.' : 'Could not download the export. Choose the file again.'
         }
-        source = platform.previewBuildStudioToolExport(bytes)
-      } catch {
-        await interaction.editReply('Choose a valid official tool_export.json.')
-        return
+        if (!bytes) return 'No saved export found. Upload your tool_export.json.'
+        try { draft = platform.createStudioDraft({ ...platform.previewBuildStudioToolExport(bytes), sdkVersion: dependencies!.sdkVersion }) }
+        catch { logger.warn('Build Studio source unavailable: export-parse'); return 'Choose a valid official tool_export.json.' }
+        show('cards')
       }
-      const draft = platform.createStudioDraft({ ...source, sdkVersion: dependencies.sdkVersion })
-      const requestedName = interaction.options.getString?.('name')
-      if (requestedName) draft.setTitle(requestedName)
-      const artwork:StudioArtworkBytes[]=[]
-      let gameImage:StudioGameArtwork|undefined
-      const requestedStyle=interaction.options.getString?.('style'),backgroundId=interaction.options.getString?.('background')
-      if(requestedStyle&&!BUILD_STUDIO_BOARD_SURFACES.some(style=>style.value===requestedStyle)){await interaction.editReply('Choose a supported board style.');return}
-      if(backgroundId){
-        if(!STUDIO_GAME_BACKGROUNDS.some(image=>image.id===backgroundId)||!dependencies.gameBackground){await interaction.editReply('This game background is unavailable.');return}
-        try{gameImage=await dependencies.gameBackground(backgroundId)}catch{await interaction.editReply('This game background could not be loaded.');return}
-      }
-      if(requestedStyle||gameImage)draft.setLayout({...draft.snapshot().layout,surface:(requestedStyle??'glass') as NonNullable<BuildStudioSnapshot['layout']['surface']>,...((requestedStyle??'glass')==='glass'?{glassOpacity:BUILD_STUDIO_DEFAULT_GLASS_OPACITY}:{}),...(gameImage?{background:{image:gameImage,fit:'cover',dim:0.6,x:0.5,y:0.5}}:{})})
       const client = interaction.client as ToolsBotClient
       const registry = client.scopedInteractionSessions
       const sessionId = randomUUID()
@@ -94,11 +81,14 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery, allowDestination: dependencies.allowDeliveryDestination,
       })
 
-      type Screen = 'cards' | 'contents' | 'options' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
+      type Screen = 'home' | 'source' | 'existing' | 'appearance' | 'style' | 'background' | 'cards' | 'contents' | 'options' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
       const state: {
         screen: Screen; page: number; domain: BuildStudioImportPresetDomain; choices: BuildChoice[]; cardId?: string;
         guild?: BuildChoice; destination?: string; label?: string; preview?: StudioPreview;
-      } = { screen: 'cards', page: 0, domain: 'cards', choices: [] }
+      } = { screen: 'home', page: 0, domain: 'cards', choices: [] }
+      let existingCursor: string | undefined
+      let nextExistingCursor: string | null = null
+      const previousExistingCursors: (string | undefined)[] = []
       const selectedPresets: Partial<Record<BuildStudioImportPresetDomain, string>> = {}
       let revision = 0
       let controls: ReturnType<typeof buildControls>
@@ -112,13 +102,47 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         let title: string
         let picker: string | undefined
         let choices: BuildChoice[] = []
-        const presets = draft.presetChoices()
+        const presets = draft?.presetChoices() ?? {}
         switch (state.screen) {
+          case 'home':
+            title = 'Build collage'
+            buttons.push({ id: 'create', title: 'Create New', primary: true }, { id: 'existing', title: 'Share Existing' })
+            break
+          case 'source':
+            title = 'Create a build collage'
+            buttons.push({ id: 'upload', title: 'Upload tool_export.json', primary: true })
+            if (dependencies!.latest) buttons.push({ id: 'latest', title: 'Use latest export' })
+            buttons.push({ id: 'home', title: 'Back' })
+            break
+          case 'existing':
+            title = 'Your published builds'
+            choices = state.choices
+            picker = 'Choose a build'
+            if (previousExistingCursors.length) buttons.push({ id: 'existing-prev', title: 'Previous' })
+            if (nextExistingCursor) buttons.push({ id: 'existing-next', title: 'Next' })
+            buttons.push({ id: 'home', title: 'Back' })
+            break
+          case 'appearance':
+            title = 'Appearance - ' + escapeMarkdown(draft.title())
+            buttons.push({ id: 'rename', title: 'Name' }, { id: 'style', title: 'Card style' }, { id: 'background', title: 'Background' }, { id: 'cards', title: 'Done', primary: true })
+            break
+          case 'style':
+            title = 'Card style'
+            choices = BUILD_STUDIO_BOARD_SURFACES.map(item => ({ id: item.value, title: item.name, selected: draft.snapshot().layout.surface === item.value }))
+            picker = 'Choose a style'
+            buttons.push({ id: 'appearance', title: 'Back' })
+            break
+          case 'background':
+            title = 'Background'
+            choices = [{ id: 'none', title: 'No background', selected: !draft.snapshot().layout.background?.image }, ...STUDIO_GAME_BACKGROUNDS.map(item => ({ id: item.id, title: item.label, selected: draft.snapshot().layout.background?.image && 'assetId' in draft.snapshot().layout.background!.image! && (draft.snapshot().layout.background!.image as StudioGameArtwork).assetId === item.id }))]
+            picker = 'Choose a background'
+            buttons.push({ id: 'appearance', title: 'Back' })
+            break
           case 'cards':
             choices = draft.cards()
             title = 'Build cards · ' + choices.filter(card => card.selected).length + ' selected'
             picker = 'Choose cards'
-            buttons.push({ id: 'contents', title: 'Card options' })
+            buttons.push({ id: 'contents', title: 'Card options' }, { id: 'appearance', title: 'Appearance' })
             if (Object.values(presets).some(items => items && items.length > 1)) buttons.push({ id: 'presets', title: 'Presets' })
             buttons.push({ id: 'preview', title: 'Preview', primary: true }, { id: 'link', title: 'Preview link only' })
             break
@@ -151,8 +175,10 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             buttons.push({ id: 'cards', title: 'Build cards' })
             break
           case 'preview':
-            title = state.preview?.images.length ? 'Private build preview' : 'Private link preview'
-            buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'servers', title: 'Choose server', primary: true })
+            title = existingShare
+              ? 'Private preview: ' + escapeMarkdown(existingShare.snapshot.boards?.[0]?.name ?? existingShare.code)
+              : state.preview?.images.length ? 'Private build preview' : 'Private link preview'
+            buttons.push(existingShare ? { id: 'existing', title: 'Choose another' } : { id: 'edit', title: 'Back to Edit' }, { id: 'servers', title: 'Choose server', primary: true })
             if (interaction.guildId && interaction.channelId) buttons.push({ id: 'here', title: 'This channel' })
             break
           case 'servers':
@@ -160,11 +186,11 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             title = state.screen === 'servers' ? 'Choose a server' : 'Choose a channel in ' + escapeMarkdown(state.guild?.title ?? '')
             picker = state.screen === 'servers' ? 'Server' : 'Channel'
             choices = state.choices
-            buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'back', title: 'Preview' })
+            buttons.push(...(existingShare ? [] : [{ id: 'edit', title: 'Back to Edit' }]), { id: 'back', title: 'Preview' })
             break
           case 'confirm':
             title = 'Share to ' + state.label
-            buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'back', title: 'Change destination' }, { id: 'share', title: 'Share', primary: true })
+            buttons.push(...(existingShare ? [] : [{ id: 'edit', title: 'Back to Edit' }]), { id: 'back', title: 'Change destination' }, { id: 'share', title: 'Share', primary: true })
         }
         controls = buildControls('build:' + sessionId + ':' + ++revision, {
           choices, picker, page: state.page, multiple: state.screen === 'cards' || state.screen === 'options', buttons,
@@ -181,14 +207,25 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
 
       await interaction.editReply(view())
       const message = await interaction.fetchReply()
-      const register = () => registry.register({
-        sessionId, ownerUserId: ownerId, messageId: message.id, componentCustomIds: controls.ids, ttlMs: TTL,
+      const register = (modalCustomId?: string) => registry.register({
+        sessionId, ownerUserId: ownerId, messageId: message.id, componentCustomIds: controls.ids, ...(modalCustomId ? { modalCustomIds: [modalCustomId] } : {}), ttlMs: TTL,
       })
       register()
       const collector = message.createMessageComponentCollector({
         time: TTL,
         filter: component => controls.ids.includes(component.customId) && registry.owns(component),
       })
+
+      async function loadExisting(cursor?: string) {
+        if (!dependencies!.listPublished || !dependencies!.readPublished) throw new Error('Published builds unavailable.')
+        const result = await dependencies!.listPublished(ownerId, cursor)
+        existingCursor = cursor
+        nextExistingCursor = result.nextCursor
+        state.choices = result.shares.map(item => ({ id: item.code, title: item.preset[0].toUpperCase() + item.preset.slice(1) + ' - ' + item.publishedAt.slice(0, 10) + ' - ' + item.code }))
+        existingShare = undefined
+        state.preview = undefined
+        show('existing')
+      }
 
       async function pick(values: string[]) {
         const items = values.map(value => /^(?:0|[1-9]\d?)$/.test(value) ? controls.pageChoices[Number(value)] : undefined)
@@ -208,7 +245,27 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         }
         const choice = items[0]
         if (!choice || items.length !== 1) return
-        if (state.screen === 'contents') {
+        if (state.screen === 'existing') {
+          const share = await dependencies!.readPublished!(ownerId, choice.id)
+          if (share.code !== choice.id || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
+          const image = share.pngAvailable && dependencies!.publishedCover ? await dependencies!.publishedCover(share.code, ownerId) : undefined
+          existingShare = share
+          state.preview = { code: share.code, snapshot: share.snapshot, images: image ? [{ boardId: 'cover', png: image }] : [], previewId: 'existing:' + share.code, revision: 0 }
+          show('preview')
+        } else if (state.screen === 'style') {
+          const surface = choice.id as NonNullable<BuildStudioSnapshot['layout']['surface']>
+          draft.setLayout({ ...draft.snapshot().layout, surface, ...(surface === 'glass' ? { glassOpacity: BUILD_STUDIO_DEFAULT_GLASS_OPACITY } : {}) })
+          show('appearance')
+        } else if (state.screen === 'background') {
+          const { background: _previous, ...layout } = draft.snapshot().layout
+          if (choice.id === 'none') draft.setLayout(layout)
+          else {
+            if (!dependencies!.gameBackground) throw new Error('Background unavailable.')
+            const image = await dependencies!.gameBackground(choice.id)
+            draft.setLayout({ ...layout, background: { image, fit: 'cover', dim: 0.6, x: 0.5, y: 0.5 } })
+          }
+          show('appearance')
+        } else if (state.screen === 'contents') {
           state.cardId = choice.id
           show('options')
         } else if (state.screen === 'presets') {
@@ -238,8 +295,34 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         active = true
         let note: string | undefined
         try {
-          await component.deferUpdate()
           const action = component.customId.split(':').pop()
+          if ((action === 'upload' || action === 'rename') && component.isButton()) {
+            const modalId = 'build:' + sessionId + ':modal:' + revision
+            register(modalId)
+            const modal = new ModalBuilder().setCustomId(modalId).setTitle(action === 'upload' ? 'Import tool export' : 'Build name')
+            if (action === 'upload') modal.addLabelComponents(new LabelBuilder().setLabel('tool_export.json').setFileUploadComponent(new FileUploadBuilder().setCustomId('export').setMinValues(1).setMaxValues(1).setRequired(true)))
+            else modal.addLabelComponents(new LabelBuilder().setLabel('Build name').setTextInputComponent(new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(1).setMaxLength(48).setValue(draft.title())))
+            await component.showModal(modal)
+            const submitted = await component.awaitModalSubmit({ time: 120_000, filter: item => item.customId === modalId && item.user.id === ownerId && item.guildId === interaction.guildId && item.channelId === interaction.channelId && registry.owns(item) }).catch(() => undefined)
+            if (!submitted || !submitted.isFromMessage() || closed) return
+            await submitted.deferUpdate()
+            if (action === 'upload') {
+              const files = submitted.fields.getUploadedFiles('export', true)
+              if (files.size !== 1) note = 'Choose one tool_export.json.'
+              else note = await importSource(files.first()!)
+            } else draft.setTitle(submitted.fields.getTextInputValue('name'))
+            return
+          }
+          await component.deferUpdate()
+          if (action === 'home') { existingShare = undefined; state.preview = undefined; show('home') }
+          if (action === 'create') show('source')
+          if (action === 'latest') note = await importSource()
+          if (action === 'existing') { previousExistingCursors.length = 0; await loadExisting(); if (!state.choices.length) note = 'No active published builds.' }
+          if (action === 'existing-next' && nextExistingCursor) { previousExistingCursors.push(existingCursor); await loadExisting(nextExistingCursor) }
+          if (action === 'existing-prev' && previousExistingCursors.length) await loadExisting(previousExistingCursors.pop())
+          if (action === 'appearance') show('appearance')
+          if (action === 'style') show('style')
+          if (action === 'background') show('background')
           if (action === 'prev') state.page--
           if (action === 'next') state.page++
           if (action === 'cards') show('cards')
@@ -278,7 +361,20 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             } else note = 'You and the bot need permission to post here.'
           }
           if (action === 'share' && state.preview && state.destination) {
-            const outcome = await publication.confirm(ownerId, state.preview.previewId, state.destination, delivery)
+            let outcome: 'sent' | 'duplicate'
+            if (existingShare) {
+              const frozen = await dependencies!.readPublished!(ownerId, existingShare.code)
+              if (frozen.code !== existingShare.code || frozen.publishedAt !== existingShare.publishedAt || frozen.pngAvailable !== existingShare.pngAvailable || Date.parse(frozen.expiresAt) <= Date.now()) throw new Error('Published build changed.')
+              if (!await delivery.authorize(ownerId, state.destination)) throw new Error('Destination unavailable.')
+              const key = 'build:' + frozen.code + ':' + state.destination
+              if (!await delivery.reserve(key, state.destination)) outcome = 'duplicate'
+              else {
+                if (!await delivery.authorize(ownerId, state.destination)) throw new Error('Destination unavailable.')
+                try { await delivery.send({ key, destination: state.destination, share: frozen, images: state.preview.images }) }
+                catch { collector.stop('uncertain'); await interaction.editReply({ content: 'Sharing could not be confirmed. Check the destination before trying again.', components: [] }).catch(() => {}); return }
+                outcome = 'sent'
+              }
+            } else outcome = await publication.confirm(ownerId, state.preview.previewId, state.destination, delivery)
             collector.stop(outcome)
             const url = dependencies.functionPreviewUrl ? platform.buildStudioSharePreviewUrl(dependencies.functionPreviewUrl, state.preview.code) : platform.buildStudioSharePageUrl(dependencies.siteBaseUrl, state.preview.code)
             await interaction.editReply({
@@ -290,9 +386,10 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if (publication.phase === 'failed') {
             collector.stop('uncertain')
             await interaction.editReply({ content: 'Sharing could not be confirmed. Check the destination before trying again.', components: [] }).catch(() => {})
-          } else note = publication.phase === 'ready'
-            ? 'Could not share to that destination. Check channel permissions.'
-            : 'Could not prepare the build. Try a smaller collage or preview the link only.'
+          } else if (state.screen === 'home' || state.screen === 'existing') note = 'Could not open your published builds. Try again.'
+          else if (existingShare || publication.phase === 'ready') note = 'Could not share to that destination. Check channel permissions.'
+          else if (state.screen === 'appearance' || state.screen === 'style' || state.screen === 'background') note = 'Could not update the appearance.'
+          else note = 'Could not prepare the build. Try a smaller collage or preview the link only.'
         } finally {
           if (!closed) {
             const payload = view(note)
@@ -306,7 +403,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         closed = true
         registry.unregister(sessionId)
         if (reason === 'time' || reason === 'unavailable') {
-          if (state.preview && publication.phase === 'ready') void backend.discard(state.preview.code).catch(() => {})
+          if (!existingShare && state.preview && publication.phase === 'ready') void backend.discard(state.preview.code).catch(() => {})
           void interaction.editReply({ content: 'Build session closed.', components: [], embeds: [], attachments: [] }).catch(() => {})
         }
       })
