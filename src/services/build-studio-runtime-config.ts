@@ -12,7 +12,11 @@ const environment = z.object({
   BUILD_STUDIO_PROD_DISCORD_GUILD_IDS: z.string().optional(),
   CLIENT_ID: id.optional(),
   GUILD_ID: id.optional(),
-  BUILD_STUDIO_FUNCTION_URL: z.url(),
+  BUILD_STUDIO_FUNCTION_URL: z.url().optional(),
+  BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT: z.url().optional(),
+  BUILD_STUDIO_DEV_FUNCTION_ID: z.literal('build-studio-dev-links').optional(),
+  BUILD_STUDIO_DEV_SERVICE_USER_ID: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/).optional(),
+  BUILD_STUDIO_DEV_FUNCTION_SESSION: z.string().min(32).max(4096).regex(/^\S+$/).optional(),
   BUILD_STUDIO_FUNCTION_TOKEN: z.string().min(32),
   BUILD_STUDIO_SITE_URL: z.url(),
   BUILD_STUDIO_RENDERER_MODULE: z.string().refine(value => isAbsolute(value) && value.endsWith('.mjs')).optional(),
@@ -64,7 +68,13 @@ export function readBuildStudioRuntimeConfig(app: AppConfig, env: NodeJS.Process
     applicationId = config.BUILD_STUDIO_PROD_DISCORD_APPLICATION_ID
     guildIds = prodGuildIds
   }
-  const fn = new URL(config.BUILD_STUDIO_FUNCTION_URL)
+  const sdkOnly = env.BUILD_STUDIO_DEV_SDK_ONLY === 'true'
+  if (sdkOnly && (mode !== 'dev' || env.BUILD_STUDIO_MODE !== 'dev' || config.BUILD_STUDIO_FUNCTION_URL
+    || !config.BUILD_STUDIO_DEV_FUNCTION_ID || !config.BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT || !config.BUILD_STUDIO_DEV_SERVICE_USER_ID || !config.BUILD_STUDIO_DEV_FUNCTION_SESSION)) {
+    throw new Error('SDK-only execution requires an explicit isolated Dev Function and service session, without a direct URL.')
+  }
+  if (!sdkOnly && !config.BUILD_STUDIO_FUNCTION_URL) throw new Error('Missing Build Studio Function URL.')
+  const fn = config.BUILD_STUDIO_FUNCTION_URL ? new URL(config.BUILD_STUDIO_FUNCTION_URL) : undefined
   const site = new URL(config.BUILD_STUDIO_SITE_URL)
   const renderModule = mode === 'prod' ? resolve('.data/build-studio-renderer/current.json') : config.BUILD_STUDIO_RENDERER_MODULE
   const renderOrigin = mode === 'prod' ? 'http://127.0.0.1/' : config.BUILD_STUDIO_RENDER_ORIGIN
@@ -72,14 +82,19 @@ export function readBuildStudioRuntimeConfig(app: AppConfig, env: NodeJS.Process
   if (!renderModule || !renderOrigin || !renderAssetPath) throw new Error('Missing isolated Dev renderer configuration.')
   const renderer = new URL(renderOrigin)
   const endpoint = new URL(app.appwrite.endpoint)
-  if ([fn, site, renderer, endpoint].some(url => url.username || url.password || url.search || url.hash)
-    || ![fn, site, endpoint].every(url => url.protocol === 'https:' || (mode === 'dev' && url.protocol === 'http:' && local(url)))
+  const publicStorage = sdkOnly ? new URL(config.BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT!) : undefined
+  if (publicStorage && (publicStorage.protocol !== 'https:' || publicStorage.pathname.replace(/\/$/, '') !== endpoint.pathname.replace(/\/$/, ''))) throw new Error('Invalid Dev public storage endpoint.')
+  const addresses = [site, endpoint, ...(fn ? [fn] : []), ...(publicStorage ? [publicStorage] : [])]
+  if ([...addresses, renderer].some(url => url.username || url.password || url.search || url.hash)
+    || !addresses.every(url => url.protocol === 'https:' || (mode === 'dev' && url.protocol === 'http:' && local(url)))
     || renderer.protocol !== 'http:' || !local(renderer) || renderer.pathname !== '/') {
     throw new Error('Invalid Build Studio service address.')
   }
   const exportKey = mode === 'prod' ? config.BUILD_STUDIO_PROD_EXPORT_READ_KEY : config.BUILD_STUDIO_DEV_EXPORT_READ_KEY
   return {
-    functionUrl: fn.href, siteBaseUrl: site.href, token: config.BUILD_STUDIO_FUNCTION_TOKEN,
+    functionUrl: fn?.href, siteBaseUrl: site.href, token: config.BUILD_STUDIO_FUNCTION_TOKEN,
+    ...(sdkOnly ? { sdkOnlyDev: { endpoint: endpoint.href, publicStorageEndpoint: publicStorage!.href, projectId: app.appwrite.projectId,
+      functionId: config.BUILD_STUDIO_DEV_FUNCTION_ID!, serviceUserId: config.BUILD_STUDIO_DEV_SERVICE_USER_ID!, session: config.BUILD_STUDIO_DEV_FUNCTION_SESSION! } } : {}),
     guildId: guildIds[0]!, guildIds, applicationId,
     renderModule, renderOrigin: renderer.href,
     renderAssetPath,

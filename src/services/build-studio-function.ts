@@ -1,5 +1,6 @@
+import { createStudioDevExecutionTransport, type StudioDevExecutionConfig } from './build-studio-function-execution'
 import {
-  BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioShareAssetUrl,
+  BUILD_STUDIO_MAX_CANVAS_DIMENSION, BUILD_STUDIO_MAX_CANVAS_PIXELS, BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioShareAssetUrl,
   buildStudioBotOwnerResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema,
   type BuildStudioCommand, type StudioPublicationBackend,
 } from '@tmrxjd/platform/tools/build-studio'
@@ -29,9 +30,11 @@ async function boundedBody(response: Response, limit: number): Promise<Buffer> {
   }
 }
 
-export function createBuildStudioFunction(input: { functionUrl: string; token: string }, request = fetch) {
+export function createBuildStudioFunction(input: { functionUrl?: string; token: string; sdkOnlyDev?: StudioDevExecutionConfig }, request = fetch) {
+  if (Boolean(input.functionUrl) === Boolean(input.sdkOnlyDev)) throw new Error('Choose exactly one Build Studio transport.')
+  const execution = input.sdkOnlyDev ? createStudioDevExecutionTransport(input.sdkOnlyDev, input.token) : undefined
   async function command(body: Extract<BuildStudioCommand, { action: `bot-${string}` }>, limit = BUILD_STUDIO_MAX_RESPONSE_BYTES): Promise<unknown> {
-    const response = await request(input.functionUrl, {
+    const response = execution ? await execution.command(body) : await request(input.functionUrl!, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: 'Bearer ' + input.token, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -41,18 +44,33 @@ export function createBuildStudioFunction(input: { functionUrl: string; token: s
     return bytes.length ? JSON.parse(bytes.toString('utf8')) : undefined
   }
 
+  async function read(discordUserId: string, code: string) {
+    const { share } = buildStudioShareResponseSchema.parse(await command({ action: 'bot-read', discordUserId, code }))
+    if (share.code !== code || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
+    return share
+  }
+
   return {
     command,
     async owner(discordUserId: string) {
       return buildStudioBotOwnerResponseSchema.parse(await command({ action: 'bot-owner', discordUserId })).ownerId
     },
-    async read(discordUserId: string, code: string) {
-      const { share } = buildStudioShareResponseSchema.parse(await command({ action: 'bot-read', discordUserId, code }))
-      if (share.code !== code || Date.parse(share.expiresAt) <= Date.now()) throw new Error('Build unavailable.')
-      return share
-    },
-    async cover(code: string) {
-      const response = await request(buildStudioShareAssetUrl(input.functionUrl, code), {
+    read,
+    async cover(code: string, discordUserId?: string) {
+      if (execution && (!discordUserId || !(await read(discordUserId, code)).pngAvailable)) throw new Error('Build cover is unavailable.')
+      let imageUrl: string
+      if (execution) {
+        const result = await execution.imageUrl(code)
+        const bytes = await boundedBody(result, 4096)
+        const payload: unknown = JSON.parse(bytes.toString('utf8'))
+        if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 1 || !('url' in payload) || typeof payload.url !== 'string') throw new Error('Build cover is unavailable.')
+        const url = new URL(payload.url), config = input.sdkOnlyDev!
+        const expected = new URL(config.publicStorageEndpoint.replace(/\/$/, '') + '/storage/buckets/build-studio-dev-png/files/' + code + '/view')
+        if (url.protocol !== 'https:' || url.origin !== expected.origin || url.pathname !== expected.pathname || url.username || url.password || url.hash
+          || url.searchParams.size !== 2 || url.searchParams.get('project') !== config.projectId || !/^[-\w.]{32,2048}$/.test(url.searchParams.get('token') ?? '')) throw new Error('Invalid published image address.')
+        imageUrl = url.href
+      } else imageUrl = buildStudioShareAssetUrl(input.functionUrl!, code)
+      const response = await request(imageUrl, {
         redirect: 'error', signal: AbortSignal.timeout(10_000), cache: 'no-store',
       })
       if (response.headers.get('content-type')?.split(';')[0] !== 'image/png') {
@@ -60,7 +78,10 @@ export function createBuildStudioFunction(input: { functionUrl: string; token: s
         throw new Error('Build cover is unavailable.')
       }
       const png = await boundedBody(response, BUILD_STUDIO_MAX_PNG_BYTES)
-      if (!pngSignature.every((value, index) => png[index] === value)) throw new Error('Invalid build cover.')
+      if (!pngSignature.every((value, index) => png[index] === value) || png.length < 29 || png.toString('ascii', 12, 16) !== 'IHDR') throw new Error('Invalid build cover.')
+      const width = png.readUInt32BE(16), height = png.readUInt32BE(20)
+      if (!width || !height || width > BUILD_STUDIO_MAX_CANVAS_DIMENSION || height > BUILD_STUDIO_MAX_CANVAS_DIMENSION || width * height > BUILD_STUDIO_MAX_CANVAS_PIXELS) throw new Error('Invalid build cover dimensions.')
+      if (execution && !(await read(discordUserId!, code)).pngAvailable) throw new Error('Build cover is unavailable.')
       return png
     },
     backendForOwner(discordUserId: string, artwork: StudioArtworkBytes[] = []): StudioPublicationBackend {

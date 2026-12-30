@@ -1,5 +1,7 @@
 ## Unreleased - Build Studio
 
+- Prepare an explicitly isolated Dev Function transport using a verified normal service session and existing bot bearer, with owner-checked PNG delivery. No project execution API key is used.
+
 - Add a private /build editor and explicit destination confirmation using the shared Build Studio preview and publication contract.
 - Wire the isolated Dev bot to the shared renderer, linked Bridge backups, and permission-checked website delivery.
 

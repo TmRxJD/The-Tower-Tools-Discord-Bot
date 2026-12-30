@@ -59,7 +59,7 @@ export function createBuildStudioJobHandler(input: {
       backend: { reserve: async () => ({ code: share.code }), prepareArtwork: async () => { await read() }, finalize: read, discard: async () => {} },
       render: async snapshot => share.pngAvailable ? [{
         boardId: studioPublicationCoverBoardId(snapshot),
-        png: await input.backend.cover(share.code),
+        png: await input.backend.cover(share.code, job.discordUserId),
       }] : [],
     })
     const preview = await session.preview(job.discordUserId, share.snapshot)

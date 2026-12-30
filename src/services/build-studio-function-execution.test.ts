@@ -1,0 +1,79 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { BUILD_STUDIO_MAX_RESPONSE_BYTES, createStudioDraft, previewBuildStudioToolExport } from '@tmrxjd/platform/tools/build-studio'
+import { createStudioDevExecutionTransport } from './build-studio-function-execution'
+import { createBuildStudioFunction } from './build-studio-function'
+
+const sdk = vi.hoisted(() => ({ account:vi.fn(), execute:vi.fn(), session:vi.fn(), endpoint:vi.fn(), project:vi.fn() }))
+vi.mock('node-appwrite',()=>({
+  Client:class { setEndpoint(value:string){sdk.endpoint(value);return this} setProject(value:string){sdk.project(value);return this} setSession(value:string){sdk.session(value);return this} },
+  Account:class {get=sdk.account},Functions:class {createExecution=sdk.execute},ExecutionMethod:{POST:'POST',GET:'GET'},
+}))
+const config = { endpoint:'https://internal-api.example/v1',publicStorageEndpoint:'https://public-api.example/v1',projectId:'dev-project',functionId:'build-studio-dev-links' as const,serviceUserId:'dev-service',session:'synthetic-session'.repeat(4) }
+const token='synthetic-bot-bearer'.repeat(3),discord='100000000000000001',code='ABC123'
+const completed=(body:unknown,status=200)=>({status:'completed',responseStatusCode:status,responseBody:JSON.stringify(body)})
+const snapshot=createStudioDraft({...previewBuildStudioToolExport(Buffer.from(JSON.stringify({VersionNumber:1330,ResearchLevel:[1]}))),sdkVersion:'0.14.4'}).snapshot()
+const share={code,snapshot,pngAvailable:true,publishedAt:'2026-12-30T00:00:00Z',expiresAt:'2099-01-01T00:00:00Z'}
+const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUm8AAAAASUVORK5CYII=','base64')
+const imageUrl=config.publicStorageEndpoint+'/storage/buckets/build-studio-dev-png/files/'+code+'/view?project='+config.projectId+'&token='+('a'.repeat(40))
+beforeEach(()=>{vi.clearAllMocks();sdk.account.mockResolvedValue({$id:config.serviceUserId});sdk.execute.mockResolvedValue(completed({ownerId:'qa-owner'}))})
+
+describe('isolated Dev normal-session execution transport',()=>{
+  it('uses a verified normal service session, fixed Function and independent bot bearer, without a project key',async()=>{
+    const transport=createStudioDevExecutionTransport(config,token)
+    const response=await transport.command({action:'bot-owner',discordUserId:discord})
+    expect(await response.json()).toEqual({ownerId:'qa-owner'})
+    expect(sdk.session).toHaveBeenCalledExactlyOnceWith(config.session)
+    expect(sdk.account).toHaveBeenCalledOnce()
+    expect(sdk.execute).toHaveBeenCalledExactlyOnceWith('build-studio-dev-links',JSON.stringify({action:'bot-owner',discordUserId:discord}),false,'/','POST',{authorization:'Bearer '+token})
+    await transport.imageUrl(code)
+    expect(sdk.execute).toHaveBeenLastCalledWith('build-studio-dev-links','',false,'/s/'+code+'/image-url','GET',{authorization:'Bearer '+token})
+    expect(sdk.account).toHaveBeenCalledOnce()
+  })
+  it('refuses the wrong or expired service identity without executing a Function or exposing SDK errors',async()=>{
+    sdk.account.mockResolvedValueOnce({$id:'qa-owner'}).mockRejectedValueOnce(new Error(config.session))
+    for(let i=0;i<2;i++){
+      const transport=createStudioDevExecutionTransport(config,token)
+      await expect(transport.command({action:'bot-owner',discordUserId:discord})).rejects.toThrow('service session could not be verified')
+    }
+    expect(sdk.execute).not.toHaveBeenCalled()
+  })
+  it('rejects owner operations, arbitrary Function IDs and conflicting direct transports',()=>{
+    const transport=createStudioDevExecutionTransport(config,token)
+    expect(()=>transport.command({action:'list'})).toThrow('restricted to bot')
+    expect(()=>createStudioDevExecutionTransport({...config,functionId:'other' as never},token)).toThrow('Invalid isolated')
+    expect(()=>createBuildStudioFunction({functionUrl:'https://unconfigured.example',sdkOnlyDev:config,token})).toThrow('exactly one')
+    expect(()=>transport.imageUrl('../other')).toThrow()
+  })
+  it.each([{status:'waiting',responseStatusCode:200,responseBody:'{}'}, {status:'completed',responseStatusCode:100,responseBody:'{}'},
+    {status:'completed',responseStatusCode:200,responseBody:'x'.repeat(BUILD_STUDIO_MAX_RESPONSE_BYTES+1)},
+    {status:'completed',responseStatusCode:200,responseBody:'é'.repeat(BUILD_STUDIO_MAX_RESPONSE_BYTES)}])('rejects incomplete or oversized execution metadata',async result=>{
+    sdk.execute.mockResolvedValue(result)
+    await expect(createStudioDevExecutionTransport(config,token).command({action:'bot-owner',discordUserId:discord})).rejects.toThrow('Invalid Build Studio Dev execution response')
+  })
+  it('fetches only an owner-checked exact private-file PNG link and rechecks the publication after fetching',async()=>{
+    sdk.execute.mockImplementation(async(_id,body,_async,_path,method)=>method==='GET'?completed({url:imageUrl}):completed({share}))
+    const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
+    expect(await backend.cover(code,discord)).toEqual(png)
+    expect(request).toHaveBeenCalledExactlyOnceWith(imageUrl,expect.objectContaining({redirect:'error',cache:'no-store'}))
+    expect((request.mock.calls[0] as unknown[])[1]).not.toHaveProperty('headers')
+    const reads=sdk.execute.mock.calls.filter(([,body])=>body&&JSON.parse(body).action==='bot-read')
+    expect(reads).toHaveLength(2)
+    expect(reads.every(([,body])=>JSON.parse(body).discordUserId===discord)).toBe(true)
+  })
+  it.each([imageUrl.replace('public-api.example','untrusted.example'),imageUrl.replace('/build-studio-dev-png/','/build-studio-prod-png/'),imageUrl.replace('project=dev-project','project=production'),imageUrl+'&other=1'])('rejects unconfigured image addresses before a file request',async url=>{
+    sdk.execute.mockImplementation(async(_id,_body,_async,_path,method)=>method==='GET'?completed({url}):completed({share}))
+    const request=vi.fn()
+    await expect(createBuildStudioFunction({sdkOnlyDev:config,token},request).cover(code,discord)).rejects.toThrow('Invalid published image address')
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('blocks an SDK media read without an invoking owner and a revocation during the file fetch',async()=>{
+    sdk.execute.mockImplementation(async(_id,_body,_async,_path,method)=>method==='GET'?completed({url:imageUrl}):completed({share}))
+    const request=vi.fn(async()=>{sdk.execute.mockResolvedValue(completed({error:'missing'},404));return new Response(png,{headers:{'Content-Type':'image/png'}})})
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
+    await expect(backend.cover(code)).rejects.toThrow('unavailable')
+    expect(sdk.execute).not.toHaveBeenCalled()
+    await expect(backend.cover(code,discord)).rejects.toThrow('request failed')
+    expect(request).toHaveBeenCalledOnce()
+  })
+})

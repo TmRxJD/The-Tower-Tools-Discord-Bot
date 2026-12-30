@@ -41,6 +41,19 @@ describe('Build Studio Dev configuration', () => {
     expect(() => readBuildStudioRuntimeConfig(app, { ...dev, BUILD_STUDIO_PROD_DISCORD_GUILD_IDS: app.discord.guildId })).toThrow()
   })
 
+  it('requires an explicit Dev-only service session and fixed Function without a URL or API key fallback', () => {
+    const sdk = { ...env, BUILD_STUDIO_MODE:'dev', BUILD_STUDIO_DEV_SDK_ONLY:'true', BUILD_STUDIO_FUNCTION_URL:undefined,
+      BUILD_STUDIO_DEV_FUNCTION_ID:'build-studio-dev-links',BUILD_STUDIO_DEV_SERVICE_USER_ID:'dev-studio-service',
+      BUILD_STUDIO_DEV_FUNCTION_SESSION:'synthetic-session'.repeat(4),BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT:'https://public-storage.example/v1' }
+    expect(readBuildStudioRuntimeConfig(app,sdk)).toMatchObject({ functionUrl:undefined,sdkOnlyDev:{ functionId:'build-studio-dev-links',serviceUserId:'dev-studio-service',projectId:app.appwrite!.projectId } })
+    for (const changed of [{BUILD_STUDIO_MODE:undefined},{BUILD_STUDIO_FUNCTION_URL:env.BUILD_STUDIO_FUNCTION_URL},{BUILD_STUDIO_DEV_FUNCTION_ID:'build-studio-prod-links'},
+      {BUILD_STUDIO_DEV_FUNCTION_SESSION:undefined},{BUILD_STUDIO_DEV_SERVICE_USER_ID:undefined},{BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT:'http://public-storage.example/v1'},
+      {BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT:'https://public-storage.example/other'},{BUILD_STUDIO_DEV_PUBLIC_STORAGE_ENDPOINT:'https://user:password@public-storage.example/v1'}]) {
+      expect(()=>readBuildStudioRuntimeConfig(app,{...sdk,...changed})).toThrow()
+    }
+    expect(()=>readBuildStudioRuntimeConfig({...app,deploymentMode:'prod'},{...sdk,BUILD_STUDIO_MODE:'prod',BUILD_STUDIO_PROD_ENABLED:'1'})).toThrow()
+  })
+
   it('requires explicit production enablement, exact app identity, and finite approved guild allowlist', () => {
     const prodApp = { ...app, deploymentMode: 'prod', appwrite: { ...app.appwrite!, projectId: env.BUILD_STUDIO_PRODUCTION_APPWRITE_PROJECT_ID }, discord: { ...app.discord, clientId: env.CLIENT_ID, guildId: undefined } } as AppConfig
     const prod = { ...env, BUILD_STUDIO_MODE: 'prod', BUILD_STUDIO_PROD_ENABLED: '1',
