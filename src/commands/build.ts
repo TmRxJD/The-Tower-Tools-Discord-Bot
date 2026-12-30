@@ -89,7 +89,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, allowedGuildId: dependencies.allowedGuildId, reserve: dependencies.reserveDelivery,
       })
 
-      type Screen = 'cards' | 'contents' | 'stats' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
+      type Screen = 'cards' | 'contents' | 'options' | 'presets' | 'preset' | 'preview' | 'servers' | 'channels' | 'confirm'
       const state: {
         screen: Screen; page: number; domain: BuildStudioImportPresetDomain; choices: BuildChoice[]; cardId?: string;
         guild?: BuildChoice; destination?: string; label?: string; preview?: StudioPreview;
@@ -113,21 +113,22 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             choices = draft.cards()
             title = 'Build cards · ' + choices.filter(card => card.selected).length + ' selected'
             picker = 'Choose cards'
-            buttons.push({ id: 'contents', title: 'Choose stats' })
+            buttons.push({ id: 'contents', title: 'Card options' })
             if (Object.values(presets).some(items => items && items.length > 1)) buttons.push({ id: 'presets', title: 'Presets' })
             buttons.push({ id: 'preview', title: 'Preview', primary: true }, { id: 'link', title: 'Preview link only' })
             break
           case 'contents':
-            title = 'Card contents'
+            title = 'Card options'
             picker = 'Choose a card'
             choices = draft.cards().filter(card=>card.selected)
             buttons.push({ id:'cards',title:'Build cards' })
             break
-          case 'stats':
-            choices = draft.cardFields(state.cardId!).filter(field=>field.available).map(field=>({id:field.id,title:field.group+' · '+field.label+' · '+String(field.value),selected:field.selected}))
-            title = (draft.cards().find(card=>card.id===state.cardId)?.title??'Card')+' · '+choices.filter(field=>field.selected).length+'/'+choices.length
-            picker = 'Choose named stats'
-            buttons.push({id:'contents',title:'Other card'},{id:'preview',title:'Preview',primary:true},{id:'cards',title:'Build cards'})
+          case 'options':
+            choices = draft.cardOptions(state.cardId!).filter(option => option.available)
+              .map(option => ({ id: option.id, title: option.label, selected: option.selected }))
+            title = draft.cards().find(card => card.id === state.cardId)?.title ?? 'Card options'
+            picker = 'Choose what to show'
+            buttons.push({ id: 'contents', title: 'Other card' }, { id: 'preview', title: 'Preview', primary: true }, { id: 'cards', title: 'Build cards' })
             break
           case 'presets':
             title = 'Build presets'
@@ -161,7 +162,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             buttons.push({ id: 'edit', title: 'Back to Edit' }, { id: 'back', title: 'Change destination' }, { id: 'share', title: 'Share', primary: true })
         }
         controls = buildControls('build:' + sessionId + ':' + ++revision, {
-          choices, picker, page: state.page, multiple: state.screen === 'cards' || state.screen === 'stats', buttons,
+          choices, picker, page: state.page, multiple: state.screen === 'cards' || state.screen === 'options', buttons,
         })
         const media = state.preview ? buildStudioDiscordMedia(state.preview.images) : undefined
         const replaceFiles = shownPreviewId !== state.preview?.previewId
@@ -186,23 +187,25 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
 
       async function pick(values: string[]) {
         const items = values.map(value => /^(?:0|[1-9]\d?)$/.test(value) ? controls.pageChoices[Number(value)] : undefined)
-        if (items.some(item => !item) || new Set(items).size !== items.length) return
-        if(state.screen==='stats'){
-          const chosen=new Set(items.flatMap(item=>item?[item.id]:[]))
-          draft.setFields(controls.pageChoices.filter(item=>!chosen.has(item.id)).map(item=>item.id),false)
-          draft.setFields([...chosen],true)
+          .filter((item): item is BuildChoice => item !== undefined)
+        if (items.length !== values.length || new Set(items).size !== items.length) return
+        if (state.screen === 'options' && state.cardId) {
+          const currentPageIds = new Set(controls.pageChoices.map(item => item.id))
+          const offPage = draft.cardOptions(state.cardId)
+            .filter(option => option.available && option.selected && !currentPageIds.has(option.id))
+          draft.setCardOptions(state.cardId, [...offPage, ...items].map(item => item.id))
           return
         }
         if (state.screen === 'cards') {
           const offPage = draft.cards().filter(card => card.selected && !controls.pageChoices.some(item => card.id === item.id))
-          draft.setCards([...offPage, ...items].flatMap(choice => choice ? [choice.id] : []))
+          draft.setCards([...offPage, ...items].map(choice => choice.id))
           return
         }
         const choice = items[0]
         if (!choice || items.length !== 1) return
-        if(state.screen==='contents'){
-          state.cardId=choice.id
-          show('stats')
+        if (state.screen === 'contents') {
+          state.cardId = choice.id
+          show('options')
         } else if (state.screen === 'presets') {
           state.domain = choice.id as BuildStudioImportPresetDomain
           show('preset')

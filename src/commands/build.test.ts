@@ -30,6 +30,18 @@ function exportWithDamage(level: number) {
   return Buffer.from(JSON.stringify({ VersionNumber: 30, ResearchLevel: research, PlayerId: 'private-canary' }))
 }
 
+function exportWithModulePair() {
+  return Buffer.from(JSON.stringify({
+    VersionNumber: 1330,
+    ModuleInventory: [],
+    ModuleEquipped: [{ InfoIndex: 9, Level: 241, CurrentRarity: 15, Effects: [67, 72, 71, 18, 6, 30, 39, 42] }, null, null, null],
+    AssistModuleSlots: [{
+      Type: 0,
+      EquippedModule: { InfoIndex: 41, Level: 222, CurrentRarity: 15, Effects: [58, 35, 75, 63, 22, 54, 78, 47] },
+    }],
+  }))
+}
+
 async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>, options: Record<string,string> = {}) {
   const registry = new ScopedInteractionSessionRegistry()
   let update: (interaction: MessageComponentInteraction) => Promise<void> = async () => {}
@@ -79,7 +91,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     guilds: { cache: new Map([[guildId, guild], [otherGuildId, other]]) },
   }
   type Payload = { content: string; files?: { attachment: Buffer }[]; embeds?: { toJSON(): { image?: { url: string } } }[];
-    components?: { toJSON(): { components: { custom_id: string; options?: { label: string }[] }[] } }[] }
+    components?: { toJSON(): { components: { custom_id: string; options?: { label: string; value: string; default?: boolean }[] }[] } }[] }
   const edits: Payload[] = []
   const deferReply = vi.fn(async () => {})
   const interaction = {
@@ -107,8 +119,8 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   const module = await import('@tmrxjd/platform/tools/build-studio')
   expect(module.previewBuildStudioToolExport(latest).profile.labs).toBeDefined()
   await createBuildCommand(() => dependencies).execute(interaction as unknown as ChatInputCommandInteraction)
-  function componentId(action: string) {
-    return edits.at(-1)?.components?.flatMap(row => row.toJSON().components).find(component => component.custom_id.endsWith(':' + action))?.custom_id
+  function getComponent(action: string) {
+    return edits.at(-1)?.components?.flatMap(row => row.toJSON().components).find(component => component.custom_id.endsWith(':' + action))
   }
   async function click(id: string | undefined, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
     expect(id).toBeDefined()
@@ -121,7 +133,10 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     if (filter(component) || input?.force) await update(component)
   }
   return {
-    send, render, finalize, discard, deferReply, edits, dependencies, reserveDelivery, componentId, click,
+    send, render, finalize, discard, deferReply, edits, dependencies, reserveDelivery, click,
+    componentId: (action: string) => getComponent(action)?.custom_id,
+    menuOptions: () => getComponent('pick')?.options ?? [],
+    snapshot: () => snapshot,
     channel, setPrivateMember: (value: boolean) => { privateMember = value },
     replaceLatest: () => { latest = exportWithDamage(120) },
     setPermission: (value: boolean) => { canPost = value },
@@ -130,22 +145,49 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
 }
 
 describe('/build command', () => {
-  it('selects an exact named stat through the contextual card controls before publication',async()=>{
-    const h=await harness()
-    await h.click(h.componentId('contents'))
-    await h.click(h.componentId('pick'),{values:['0']})
-    const menu=h.edits.at(-1)!.components!.flatMap(row=>row.toJSON().components).find(component=>'options' in component)!
-    const options=(menu as unknown as {options:{label:string;value:string;default?:boolean}[]}).options
-    expect(options.some(option=>option.label.includes('Damage'))).toBe(true)
-    const selected=options.filter(option=>option.default&&!option.label.includes('Damage')).map(option=>option.value)
-    await h.click(h.componentId('pick'),{values:selected})
+  it('uses one Substats option for every primary and assist substat before publication', async () => {
+    const h = await harness(true, { readUpload: async () => exportWithModulePair() })
+    expect(h.edits.at(-1)?.content).toMatch(/^Build cards/)
+    async function openModuleOptions() {
+      await h.click(h.componentId('contents'))
+      const choice = h.menuOptions().find(option => option.label === 'Modules')
+      expect(choice).toBeDefined()
+      await h.click(h.componentId('pick'), { values: [choice!.value] })
+      const options = h.menuOptions()
+      expect(options.filter(option => option.label === 'Substats')).toHaveLength(1)
+      expect(options.map(option => option.label).join(' ')).not.toMatch(/Being Annihilator|Shrink Ray|Damage \/ Meter|Bounce Shot Targets/)
+      return options
+    }
+
+    const options = await openModuleOptions()
+    const staleMenu = h.componentId('pick')
+    const visible = options.filter(option => option.default || option.label === 'Substats').map(option => option.value)
+    await h.click(staleMenu, { values: visible })
+    await h.click(h.componentId('preview'))
+    const before = h.snapshot().profile.modules?.facts
+    expect(before?.map(group => group.id)).toEqual(['primary:Cannon', 'assist:Cannon'])
+    expect(before?.map(group => group.rows.filter(row => /^substat-\d+$/.test(row.id)).length)).toEqual([8, 8])
+
+    await h.click(h.componentId('edit'))
+    const currentOptions = await openModuleOptions()
+    expect(currentOptions.find(option => option.label === 'Substats')?.default).toBe(true)
+    const currentMenu = h.componentId('pick')
+    const hidden = currentOptions.filter(option => option.default && option.label !== 'Substats').map(option => option.value)
+    await h.click(staleMenu, { values: hidden, force: true })
+    await h.click(currentMenu, { actor: botId, values: hidden, force: true })
+    expect(h.componentId('pick')).toBe(currentMenu)
+    expect(h.menuOptions().find(option => option.label === 'Substats')?.default).toBe(true)
+    await h.click(currentMenu, { values: hidden })
+    expect(h.menuOptions().find(option => option.label === 'Substats')?.default).toBe(false)
     await h.click(h.componentId('cards'))
     await h.click(h.componentId('link'))
     await h.click(h.componentId('here'))
     await h.click(h.componentId('share'))
     expect(h.finalize).toHaveBeenCalledOnce()
-    const shared=await h.finalize.mock.results[0].value
-    expect(JSON.stringify(shared.snapshot.profile)).not.toContain('"label":"Damage"')
+    const shared = await h.finalize.mock.results[0].value
+    expect(shared.snapshot.profile.modules?.facts).toEqual(before?.map(group => ({
+      ...group, rows: group.rows.filter(row => !/^substat-\d+$/.test(row.id)),
+    })))
     expect(shared.pngAvailable).toBe(false)
     expect(h.payload().files).toHaveLength(0)
   })
