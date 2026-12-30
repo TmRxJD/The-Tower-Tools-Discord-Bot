@@ -6,6 +6,7 @@ on:
       - '.github/workflows/deploy-build-studio-dev.yml'
       - 'scripts/prepare-build-studio-dev-runner.mjs'
       - 'src/scripts/run-build-studio-dev.ts'
+      - 'src/scripts/command-registration-state.ts'
       - 'src/services/build-studio-runtime-config.ts'
       - 'src/services/build-studio-function-execution.ts'
 concurrency:
