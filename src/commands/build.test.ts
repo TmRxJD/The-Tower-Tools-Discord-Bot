@@ -102,31 +102,10 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   const deferReply = vi.fn(async () => {})
   const editReply = vi.fn(async (payload: Payload | string) => { edits.push(typeof payload === 'string' ? {content:payload} : payload) })
   const reply = vi.fn(async (payload: Payload) => { edits.push(payload) })
-  let shownModal: { custom_id: string; components: { type:number; component?: { type:number;custom_id:string;value?:string;options?:{label:string;value:string;default?:boolean}[] } }[] } | undefined
-  const modalAck = vi.fn(async (payload?: Payload) => { if(payload) edits.push(payload) })
-  const showModal = vi.fn(async (modal: { toJSON(): typeof shownModal }) => { shownModal = modal.toJSON() })
-  const makeModal = async ({ filter }: { filter: (item: unknown) => boolean }, actor=owner) => {
-    const select = (id:string) => shownModal?.components.find(label=>label.component?.custom_id===id)?.component
-    const item = { customId: shownModal!.custom_id, user: { id: actor }, guildId, channelId,
-      isButton: () => false, isStringSelectMenu: () => false, isUserSelectMenu: () => false, isRoleSelectMenu: () => false, isMentionableSelectMenu: () => false, isChannelSelectMenu: () => false, isModalSubmit: () => true, isFromMessage: () => true,
-      deferUpdate: modalAck, reply: modalAck, editReply, fetchReply: async()=>message, replied:true, deferred:false,
-      fields: {
-        getTextInputValue: (id:string) => options.name ?? select(id)?.value ?? '',
-        getStringSelectValues: (id:string) => {
-          if (id==='sections') return options.sections ? options.sections.split(',') : select(id)?.options?.filter(option=>option.default).map(option=>option.value) ?? []
-          if (id==='style') return [options.style ?? select(id)?.options?.find(option=>option.default)?.value ?? 'solid']
-          if (id==='background') return [options.background ?? 'none']
-          if (id==='preset') return [options.preset ?? select(id)?.options?.find(option=>option.default)?.value ?? 'current']
-          return []
-        },
-      },
-    }
-    if (!filter(item)) throw new Error('Rejected test modal')
-    return item
-  }
+  const showModal=vi.fn(async()=>{throw Error('A workflow modal is not allowed.')})
   const interaction = {
-    user: { id: owner }, options: {getSubcommand:()=>operation,getAttachment:()=>upload?{name:'tool_export.json'}:null}, guildId, channelId, client,
-    deferReply, editReply, reply, showModal, awaitModalSubmit:makeModal,
+    user: { id: owner }, options: {getSubcommand:()=>operation,getAttachment:()=>upload?{name:'tool_export.json'}:null,getString:()=>options.name??null}, guildId, channelId, client,
+    deferReply, editReply, reply, showModal,
     fetchReply: async () => message,
   }
   let latest = exportWithDamage(12)
@@ -158,7 +137,6 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
       user: { id: input?.actor ?? owner }, message: { id: input?.message ?? message.id },
       customId: id, values: input?.values, isButton: () => !select, isStringSelectMenu: () => select,
       isModalSubmit: () => false, deferUpdate: vi.fn(async () => {}), showModal,
-      awaitModalSubmit: (options: { filter:(item:unknown)=>boolean })=>makeModal(options,input?.actor ?? owner),
     } as unknown as MessageComponentInteraction
   }
   async function click(id: string | undefined, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
@@ -167,8 +145,10 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     if (filter(component) || input?.force) await update(component)
   }
   void start
+  if(options.preset)await click(getComponent('preset')?.custom_id,{values:[options.preset]})
+  if(options.sections)await click(getComponent('sections')?.custom_id,{values:options.sections.split(',')})
   return {
-    shownModal: () => shownModal, modalAck, reply, showModal,
+    reply, showModal,
     send, render, finalize, discard, deferReply, edits, dependencies, reserveDelivery, click,
     componentId: (action: string) => getComponent(action)?.custom_id,
     menuOptions: (action='pick') => getComponent(action)?.options ?? [],
@@ -181,21 +161,21 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
 }
 
 describe('/build command', () => {
-  it('scans explicit upload before the native preset/section modal, then shows one Share with immediate ack and no extra target screen', async () => {
+  it('acknowledges explicit upload immediately and shows a useful preview with no modal or target screen', async () => {
     const h = await harness(true, {}, {}, false)
     const data = createBuildCommand(()=>undefined).data
-    expect(data).toMatchObject({description:'Create or share a build collage',options:[{name:'create',type:1,options:[{type:11,name:'export'}]},{name:'share',type:1}]})
+    expect(data).toMatchObject({description:'Create or share a build collage',options:[{name:'create',type:1,options:[{type:11,name:'export'},{type:3,name:'name'}]},{name:'share',type:1}]})
     expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
-    expect(h.showModal.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(h.dependencies.readUpload!).mock.invocationCallOrder[0])
-    expect(h.shownModal()?.components.some(label=>label.component?.custom_id==='sections')).toBe(false)
-    expect(h.modalAck).toHaveBeenCalledOnce()
-    expect(h.modalAck.mock.invocationCallOrder[0]).toBeLessThan(h.render.mock.invocationCallOrder[0])
+    expect(h.reply.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(h.dependencies.readUpload!).mock.invocationCallOrder[0])
+    expect(h.showModal).not.toHaveBeenCalled()
+    expect(h.componentId('sections')).toBeUndefined()
+    expect(h.reply.mock.invocationCallOrder[0]).toBeLessThan(h.render.mock.invocationCallOrder[0])
     expect(h.componentId('share')).toBeDefined()
     expect(h.componentId('servers')).toBeUndefined()
     expect(h.componentId('here')).toBeUndefined()
     const before=h.render.mock.calls.length
     await h.click(h.componentId('share'))
-    expect(h.edits.some(edit=>edit.content==='Sharing in this channel…')).toBe(true)
+    expect(h.edits.some(edit=>edit.content==='Sharing in this channel.')).toBe(true)
     expect(h.send).toHaveBeenCalledOnce()
     expect(h.render).toHaveBeenCalledTimes(before)
     expect(h.reserveDelivery).toHaveBeenCalledWith(expect.any(String),guildId+'/'+channelId)
@@ -203,15 +183,15 @@ describe('/build command', () => {
   it('populates real available sections from the scanned source and honors a multi-selection',async()=>{
     const combined=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),...JSON.parse(exportWithModulePair().toString())}))
     const h=await harness(true,{readUpload:async()=>combined},{sections:'modules,labs'},false)
-    const sections=h.shownModal()?.components.find(label=>label.component?.custom_id==='sections')?.component
-    expect(sections?.options?.map(option=>option.value)).toEqual(expect.arrayContaining(['modules','labs']))
+    const sections=h.menuOptions('sections')
+    expect(sections.map(option=>option.value)).toEqual(expect.arrayContaining(['modules','labs']))
     expect(h.snapshot().layout.order).toEqual(expect.arrayContaining(['modules','labs']))
     expect(h.componentId('share')).toBeDefined()
   })
   it('offers only actually named saved presets and applies the chosen deck before rendering',async()=>{
     const source=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),VersionNumber:1330,ModuleInventory:[],CardLevel:[7,7,7],CardCount:[80,80,80],CardUnlocked:[true,true,true],CardActive:[true,true,false],PresetName:['Farming example','Tournament example'],CurrentPreset:0,SlotPresetCardInt:[[0,1],[1,2]],SlotPresetCardAssignedBool:[[true,true],[true,true]]}))
     const h=await harness(true,{readUpload:async()=>source},{preset:'1'},false)
-    const choices=h.shownModal()?.components.find(label=>label.component?.custom_id==='preset')?.component?.options
+    const choices=h.menuOptions('preset')
     expect(choices?.map(option=>option.label)).toEqual(['Current loadout','Farming example','Tournament example'])
     expect(h.snapshot().boards?.[0].name).toBe('Tournament example')
     expect(h.componentId('share')).toBeDefined()
@@ -231,8 +211,7 @@ describe('/build command', () => {
     await h.click(h.componentId('shape'),{values:['landscape']})
     expect(h.snapshot().layout.orientation).toBe('landscape')
     expect(h.snapshot().layout.canvasHeight).toBeUndefined()
-    await h.click(h.componentId('edit'))
-    expect(h.shownModal()?.components.find(label=>label.component?.custom_id==='preset')?.component?.options?.find(o=>o.default)?.value).toBe('1')
+    expect(h.menuOptions('preset').find(o=>o.default)?.value).toBe('1')
   })
   it('rejects a closer-aspect alternate that creates a large new gap',async()=>{
     const bytes=await readFile(join(__dirname,'fixtures','build-studio-full-fictional.json'))
@@ -241,16 +220,17 @@ describe('/build command', () => {
       const gap=width>2560
       return {...snapshot,layout:{...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({tileId,x:0,y:index*184,width:Math.floor(width*(gap?.84:1)),height:180}))}}
     })
-    const h=await harness(true,{readUpload:async()=>bytes,prepare},{preset:'1'},false)
+    const h=await harness(true,{readUpload:async()=>bytes,prepare},{},false)
     expect(prepare.mock.calls.map(([snapshot])=>snapshot.layout.canvasWidth)).toEqual([2560,3200])
     expect(h.snapshot().layout.canvasWidth).toBe(2560)
     expect(h.render).toHaveBeenCalledOnce()
   })
-  it('acknowledges a slow import before the deadline and offers exactly one Customize action',async()=>{
+  it('acknowledges a slow import immediately and automatically opens the preview',async()=>{
     const h=await harness(true,{readUpload:async()=>{await new Promise(resolve=>setTimeout(resolve,1800));return exportWithDamage(20)}},{},false)
     expect(h.reply).toHaveBeenCalledOnce()
-    expect(h.edits.some(edit=>edit.content==='Scanning your export…')).toBe(true)
-    expect(h.edits.some(edit=>edit.content==='Export ready.'&&edit.components?.length===1)).toBe(true)
+    expect(h.edits.some(edit=>edit.content==='Reading your export.')).toBe(true)
+    expect(h.componentId('customize')).toBeUndefined()
+    expect(h.showModal).not.toHaveBeenCalled()
     expect(h.componentId('share')).toBeDefined()
   })
   it('updates shape, style and actual immutable background directly in the same private preview',async()=>{
@@ -258,23 +238,27 @@ describe('/build command', () => {
     const asset=STUDIO_GAME_BACKGROUND_ASSETS.find(item=>item.id==='arcade')!
     const artwork={id:asset.sha256,assetId:asset.id,width:asset.width,height:asset.height}
     const h=await harness(false,{gameBackground:async()=>artwork},{name:'Farming test'})
-    expect(h.menuOptions('style').map(o=>o.value)).toEqual(['solid','glass'])
+    expect(h.componentId('style-toggle')).toBeDefined()
+    expect(h.componentId('style')).toBeUndefined()
     expect(h.menuOptions('shape').map(o=>o.value)).toEqual(['landscape','square','portrait'])
-    const oldStyle=h.componentId('style')
+    const oldStyle=h.componentId('style-toggle')
     await h.click(h.componentId('shape'),{values:['square']})
     expect(h.snapshot().layout.orientation).toBe('square')
     expect(h.snapshot().layout.canvasHeight).toBeUndefined()
-    await h.click(oldStyle,{values:['glass'],force:true})
+    await h.click(oldStyle,{force:true})
     expect(h.snapshot().layout.surface).not.toBe('glass')
-    await h.click(h.componentId('style'),{values:['glass']})
+    await h.click(h.componentId('style-toggle'))
     expect(h.snapshot().layout.surface).toBe('glass')
+    await h.click(h.componentId('style-toggle'))
+    expect(h.snapshot().layout.surface).toBe('solid')
     await h.click(h.componentId('background'),{values:['arcade']})
+    expect(h.snapshot().layout.surface).toBe('glass')
     expect(h.snapshot().layout.background?.image).toEqual(artwork)
     expect(h.snapshot().boards?.[0].name).toBe('Farming test')
     const count=h.render.mock.calls.length
-    await h.click(h.componentId('edit'))
+    await h.click(h.componentId('shape'),{values:['square']})
     expect(h.render).toHaveBeenCalledTimes(count)
-    expect(h.shownModal()?.components.map(label=>label.component?.custom_id)).toEqual(['name'])
+    expect(h.showModal).not.toHaveBeenCalled()
     expect(h.componentId('contents')).toBeUndefined()
     expect(h.componentId('appearance')).toBeUndefined()
     expect(h.componentId('share')).toBeDefined()
@@ -338,7 +322,7 @@ describe('/build command', () => {
     expect(h.componentId('existing')).toBeUndefined()
     expect(read).toHaveBeenCalledWith(owner,code)
     expect(cover).toHaveBeenCalledWith(code,owner)
-    expect(h.edits.at(-1)?.files?.[0].attachment).toEqual(png)
+    await vi.waitFor(()=>expect(h.edits.at(-1)?.files?.[0].attachment).toEqual(png))
     await h.click(h.componentId('share'))
     expect(h.send).toHaveBeenCalledOnce()
     expect(h.payload().embeds?.[0].toJSON().author?.name).toBe('Fixture guild name shared a build')
@@ -346,6 +330,29 @@ describe('/build command', () => {
     expect(h.finalize).not.toHaveBeenCalled()
     expect(h.render).not.toHaveBeenCalled()
     expect(h.dependencies.latest).not.toHaveBeenCalled()
+  })
+  it('shows the sole saved build promptly and waits for its verified cover if Share is clicked early',async()=>{
+    const p=await import('@tmrxjd/platform/tools/build-studio')
+    const snapshot=p.createStudioDraft({...p.previewBuildStudioToolExport(exportWithModulePair()),sdkVersion:'0.14.4'}).snapshot()
+    const share={code,snapshot,pngAvailable:true,publishedAt:'2026-12-29T01:00:00.000Z',expiresAt:'2099-01-29T01:00:00.000Z'}
+    const list=vi.fn(async()=>({shares:[{code,pngAvailable:true,publishedAt:share.publishedAt,expiresAt:share.expiresAt,preset:'farming' as const,sections:[]}],nextCursor:null}))
+    let release!:()=>void
+    const pending=new Promise<void>(resolve=>{release=resolve})
+    const hydrate=vi.fn(async()=>{await pending;return{share,png}})
+    const read=vi.fn(async()=>share)
+    const h=await harness(false,{listPublished:list,readPublished:read,readPublishedWithCover:hydrate},{},false,'share')
+    expect(h.componentId('pick')).toBeUndefined()
+    expect(h.componentId('share')).toBeDefined()
+    expect(hydrate).toHaveBeenCalledExactlyOnceWith(owner,code)
+    expect(h.send).not.toHaveBeenCalled()
+    const clicking=h.click(h.componentId('share'))
+    await vi.waitFor(()=>expect(h.edits.some(edit=>edit.content==='Sharing in this channel.')).toBe(true))
+    expect(h.send).not.toHaveBeenCalled()
+    release();await clicking
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.payload().files?.[0].attachment).toEqual(png)
+    expect(read).toHaveBeenCalledExactlyOnceWith(owner,code)
+    expect(h.render).not.toHaveBeenCalled()
   })
   it('keeps the previous preview and source when a selected background is unavailable',async()=>{
     const h=await harness(true,{gameBackground:async()=>{throw new Error('unavailable')}},{},false)
@@ -355,17 +362,25 @@ describe('/build command', () => {
     expect(h.render).toHaveBeenCalledOnce()
     expect(h.componentId('share')).toBeDefined()
   })
-  it('reopens the populated section modal rather than obsolete editor screens',async()=>{
-    const combined=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),...JSON.parse(exportWithModulePair().toString())}))
-    const h=await harness(true,{readUpload:async()=>combined},{sections:'modules,labs'},false)
+  it('offers all relevant controls in one preview, preserves live multiselection and fits five Discord rows',async()=>{
+    const bytes=await readFile(join(__dirname,'fixtures','build-studio-full-fictional.json'))
+    const {STUDIO_GAME_BACKGROUND_ASSETS}=await import('@tmrxjd/platform/tools/build-studio/build-studio-background-catalog')
+    const asset=STUDIO_GAME_BACKGROUND_ASSETS.find(item=>item.id==='arcade')!
+    const h=await harness(true,{readUpload:async()=>bytes,gameBackground:async()=>({id:asset.sha256,assetId:asset.id,width:asset.width,height:asset.height})},{},false)
+    for(const id of ['preset','sections','shape','background','style-toggle','share'])expect(h.componentId(id)).toBeDefined()
+    expect(h.edits.at(-1)?.components?.length).toBe(5)
+    await h.click(h.componentId('sections'),{values:['modules','labs']})
+    expect(h.snapshot().layout.order.sort()).toEqual(['labs','modules'])
+    expect(h.menuOptions('sections').filter(o=>o.default).map(o=>o.value).sort()).toEqual(['labs','modules'])
     const before=h.render.mock.calls.length
-    await h.click(h.componentId('edit'))
-    const sections=h.shownModal()?.components.find(label=>label.component?.custom_id==='sections')?.component
-    expect(sections?.options?.filter(o=>o.default).map(o=>o.value)).toEqual(expect.arrayContaining(['modules','labs']))
+    await h.click(h.componentId('sections'),{values:['modules','labs']})
     expect(h.render).toHaveBeenCalledTimes(before)
-    expect(h.componentId('contents')).toBeUndefined()
-    expect(h.componentId('appearance')).toBeUndefined()
-    expect(h.componentId('presets')).toBeUndefined()
+    await h.click(h.componentId('background-next'))
+    expect(h.componentId('background-prev')).toBeDefined()
+    expect(h.render).toHaveBeenCalledTimes(before)
+    expect(h.edits.at(-1)?.components?.length).toBe(5)
+    expect(h.showModal).not.toHaveBeenCalled()
+    expect(h.componentId('edit')).toBeUndefined()
     expect(h.componentId('share')).toBeDefined()
   })
   it.skipIf(!fixtureRenderer || !fixtureOrigin || !fixtureAsset)('delivers actual canonical Vue PNG pixels through the exact handler after a newer export', async () => {
@@ -374,7 +389,7 @@ describe('/build command', () => {
     const prepare = vi.fn(client.prepare)
     const artwork=await client.gameBackground!('arcade')
     const h = await harness(false,{prepare,render,gameBackground:async()=>artwork})
-    await h.click(h.componentId('style'),{values:['glass']})
+    await h.click(h.componentId('style-toggle'))
     await h.click(h.componentId('background'),{values:['arcade']})
     const snapshot = render.mock.calls.at(-1)![0]
     expect(snapshot.boards?.[0].name).toBeTruthy()
@@ -426,10 +441,10 @@ describe('/build command', () => {
     expect(JSON.stringify(await h.finalize.mock.results[0].value)).not.toContain('private-canary')
   })
 
-  it('invalidates Back to Edit controls and denies changed permissions after reserving', async () => {
+  it('invalidates stale controls and denies changed permissions after reserving', async () => {
     const h = await harness()
     const previous = h.componentId('share')
-    await h.click(h.componentId('edit'))
+    await h.click(h.componentId('shape'),{values:['landscape']})
     expect(h.discard).not.toHaveBeenCalled()
     expect(h.render).toHaveBeenCalledOnce()
     await h.click(previous, { force: true })

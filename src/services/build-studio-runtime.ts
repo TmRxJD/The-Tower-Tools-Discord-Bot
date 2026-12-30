@@ -48,7 +48,7 @@ export function installBuildStudioRuntime(input: {
     if (!ready()) { input.onError(); return }
     input.onReady({
       allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
-      latest, listPublished: backend.list, readPublished: backend.read, publishedCover: backend.cover, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,
+      latest, listPublished: backend.list, readPublished: backend.read, publishedCover: backend.cover, readPublishedWithCover:backend.readWithCover, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,
     })
     if(input.pollJobs===false)return
     const handle = createBuildStudioJobHandler({

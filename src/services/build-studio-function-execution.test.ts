@@ -86,6 +86,17 @@ describe('isolated Dev normal-session execution transport',()=>{
     expect(reads).toHaveLength(2)
     expect(reads.every(([,body])=>JSON.parse(body).discordUserId===discord)).toBe(true)
   })
+  it('loads one owner-checked selected publication and cover without a redundant pre-fetch owner read',async()=>{
+    sdk.execute.mockImplementation(async(_id,_body,_async,_path,method)=>method==='GET'?completed({url:imageUrl}):completed({share}))
+    const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
+    expect(await backend.readWithCover(discord,'abc123')).toEqual({share,png})
+    const reads=sdk.execute.mock.calls.filter(([,body])=>body&&JSON.parse(body).action==='bot-read')
+    expect(reads).toHaveLength(2)
+    expect(reads.map(([,body])=>JSON.parse(body).code)).toEqual(['abc123','ABC123'])
+    expect(sdk.execute.mock.calls.filter(([,_,__,___,method])=>method==='GET')).toHaveLength(1)
+    expect(request).toHaveBeenCalledOnce()
+  })
   it('resolves short codes case-insensitively but validates the exact stored image ID and legacy spelling',async()=>{
     const storedCode='AbC123',storedShare={...share,code:storedCode}
     const storedImage=imageUrl.replace('/'+code+'/view','/'+storedCode+'/view')

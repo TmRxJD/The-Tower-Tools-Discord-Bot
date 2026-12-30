@@ -50,17 +50,8 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
     return share
   }
 
-  return {
-    command,
-    async owner(discordUserId: string) {
-      return buildStudioBotOwnerResponseSchema.parse(await command({ action: 'bot-owner', discordUserId })).ownerId
-    },
-    read,
-    async list(discordUserId: string, cursor?: string) {
-      return buildStudioShareListResponseSchema.parse(await command({ action: 'bot-list', discordUserId, ...(cursor ? { cursor } : {}) }))
-    },
-    async cover(code: string, discordUserId?: string) {
-      const stored = execution && discordUserId ? await read(discordUserId, code) : undefined
+  async function cover(code:string,discordUserId?:string,verified?:Awaited<ReturnType<typeof read>>){
+      const stored = execution && discordUserId ? verified??await read(discordUserId,code) : undefined
       if (execution && !stored?.pngAvailable) throw new Error('Build cover is unavailable.')
       if (stored) code = stored.code
       let imageUrl: string
@@ -88,6 +79,22 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       if (!width || !height || width > BUILD_STUDIO_MAX_CANVAS_DIMENSION || height > BUILD_STUDIO_MAX_CANVAS_DIMENSION || width * height > BUILD_STUDIO_MAX_CANVAS_PIXELS) throw new Error('Invalid build cover dimensions.')
       if (execution && !(await read(discordUserId!, code)).pngAvailable) throw new Error('Build cover is unavailable.')
       return png
+  }
+
+  return {
+    command,
+    async owner(discordUserId: string) {
+      return buildStudioBotOwnerResponseSchema.parse(await command({ action: 'bot-owner', discordUserId })).ownerId
+    },
+    read,
+    async list(discordUserId: string, cursor?: string) {
+      return buildStudioShareListResponseSchema.parse(await command({ action: 'bot-list', discordUserId, ...(cursor ? { cursor } : {}) }))
+    },
+    cover:(code:string,discordUserId?:string)=>cover(code,discordUserId),
+    async readWithCover(discordUserId:string,code:string){
+      const share=await read(discordUserId,code)
+      const png=share.pngAvailable?await cover(share.code,discordUserId,share):undefined
+      return{share,png}
     },
     backendForOwner(discordUserId: string, artwork: StudioArtworkBytes[] = []): StudioPublicationBackend {
       return {
