@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 import { Events, type Client } from 'discord.js'
-import type { BuildCommandRuntime } from '../commands/build'
+import type { BuildCommandRuntime, BuildRenderSession } from '../commands/build'
 import { createBuildShareReservation } from './build-studio-adapter'
 import { createBuildStudioFunction } from './build-studio-function'
 import { createBuildStudioJobHandler, startBuildStudioJobPoller } from './build-studio-jobs'
@@ -8,7 +8,7 @@ import { createAppwriteLatestBuildExportLoader } from './build-studio-latest-exp
 import type { readBuildStudioRuntimeConfig } from './build-studio-runtime-config'
 
 type Config = NonNullable<ReturnType<typeof readBuildStudioRuntimeConfig>>
-type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'>
+type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'> & {createSession?():BuildRenderSession}
 
 export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): CanonicalClient {
   const require = createRequire(__filename)
@@ -36,7 +36,14 @@ export function installBuildStudioRuntime(input: {
 }) {
   const { config, client } = input
   const guildIds = config.guildIds ?? [config.guildId]
-  const { prepare, render,gameBackground } = (input.loadRenderer ?? loadCanonicalClient)(config)
+  const renderer=(input.loadRenderer??loadCanonicalClient)(config)
+  const {prepare,render,gameBackground}=renderer
+  const sessions=new Set<BuildRenderSession>()
+  const createRenderSession=renderer.createSession?()=>{
+    const session=renderer.createSession!()
+    const tracked:BuildRenderSession={...session,close:async()=>{sessions.delete(tracked);await session.close()}}
+    sessions.add(tracked);return tracked
+  }:undefined
   const backend = createBuildStudioFunction(config)
   const reserve = createBuildShareReservation(config.deliveryDirectory)
   const latest = config.latestExport ? createAppwriteLatestBuildExportLoader(config.latestExport) : undefined
@@ -48,7 +55,7 @@ export function installBuildStudioRuntime(input: {
     if (!ready()) { input.onError(); return }
     input.onReady({
       allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
-      latest, listPublished: backend.list, readPublished: backend.read, publishedCover: backend.cover, readPublishedWithCover:backend.readWithCover, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,
+      latest, listPublished: backend.list, readPublished: backend.read, publishedCover: backend.cover, readPublishedWithCover:backend.readWithCover, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,createRenderSession,
     })
     if(input.pollJobs===false)return
     const handle = createBuildStudioJobHandler({
@@ -62,5 +69,6 @@ export function installBuildStudioRuntime(input: {
     stopped = true
     client.off(Events.ClientReady, start)
     stopPolling?.()
+    for(const session of sessions)void session.close().catch(input.onError)
   }
 }

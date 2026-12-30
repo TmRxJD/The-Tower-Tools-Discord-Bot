@@ -35,6 +35,13 @@ const data = new SlashCommandBuilder().setName('build').setDescription('Create o
     .addStringOption(option=>option.setName('name').setDescription('Build name (defaults to the selected preset)').setMaxLength(48)))
   .addSubcommand(command => command.setName('share').setDescription('Share one of your saved build collages'))
 
+export interface BuildRenderSession {
+  prepare(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[],options?:{targetSchemaVersion:4}):Promise<BuildStudioSnapshot>
+  render(snapshot:BuildStudioSnapshot,code?:string,artwork?:StudioArtworkBytes[]):ReturnType<StudioCanonicalRender>
+  gameBackground?(id:string):Promise<StudioGameArtwork>
+  warmup():Promise<void>
+  close():Promise<void>
+}
 export interface BuildCommandRuntime {
   sdkVersion: string
   siteBaseUrl: string
@@ -49,7 +56,8 @@ export interface BuildCommandRuntime {
   publishedCover?(code: string, ownerId: string): Promise<Uint8Array>
   readPublishedWithCover?(ownerId:string,code:string):Promise<{share:BuildStudioShare;png?:Uint8Array}>
   backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
-  prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[]): Promise<BuildStudioSnapshot>
+  prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[], options?:{targetSchemaVersion:4}): Promise<BuildStudioSnapshot>
+  createRenderSession?():BuildRenderSession
   render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
   gameBackground?(id: string): Promise<StudioGameArtwork>
   reserveDelivery: StudioDelivery['reserve']
@@ -74,12 +82,27 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const registry = client.scopedInteractionSessions
       const sessionId = randomUUID()
       const operation = command.options.getSubcommand()
+      let editing=operation==='create'
+      let needsReplacement=false
       const platformPromise = import('@tmrxjd/platform/tools/build-studio')
       type Draft = ReturnType<Awaited<typeof platformPromise>['createStudioDraft']>
       let draft!: Draft
       const interaction=command
       let existingShare: BuildStudioShare | undefined
       const artwork: StudioArtworkBytes[] = []
+      let renderer:Pick<BuildCommandRuntime,'prepare'|'render'|'gameBackground'>=dependencies
+      let renderSession:BuildRenderSession|undefined
+      function beginRenderer(){
+        if(!renderSession&&dependencies!.createRenderSession){
+          renderSession=dependencies!.createRenderSession()
+          renderer=renderSession
+          void renderSession.warmup().catch(()=>logger.warn('Build Studio renderer warmup unavailable.'))
+        }
+      }
+      function closeRenderer(){
+        const session=renderSession;renderSession=undefined
+        if(session)void session.close().catch(()=>logger.warn('Build Studio renderer close unavailable.'))
+      }
       let initialNote: string | undefined
       let shapeExplicit=false
       let lastSettingsContent:string|undefined
@@ -89,26 +112,27 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       if (operation === 'create') {
         const attachment = command.options.getAttachment('export')
         await command.reply({content:'Reading your export.',flags:MessageFlags.Ephemeral})
+        beginRenderer()
         let bytes:Uint8Array|undefined
         try{bytes=attachment?await(dependencies.readUpload??readBuildExportAttachment)(attachment):await dependencies.latest?.(ownerId)}
         catch(error){
           const category=error instanceof BuildExportAttachmentError?error.category:'source-unavailable'
           logger.warn('Build Studio source unavailable: '+category)
           await command.editReply(category==='attachment-size'?'Choose a tool_export.json of 10 MiB or less.':'Could not download the export. Choose the file again.')
-          return
+          closeRenderer();return
         }
-        if(!bytes){await command.editReply('No saved export found. Attach your tool_export.json to /build create.');return}
+        if(!bytes){await command.editReply('No saved export found. Attach your tool_export.json to /build create.');closeRenderer();return}
         let result:{presets:ReturnType<Draft['presetChoices']>;catalog:ReturnType<Awaited<typeof platformPromise>['previewBuildStudioToolExport']>['presets']}
         try{
           const platform=await platformPromise,imported=platform.previewBuildStudioToolExport(bytes)
           draft=platform.createStudioDraft({...imported,sdkVersion:dependencies.sdkVersion})
           result={presets:draft.presetChoices(),catalog:imported.presets}
-        }catch{logger.warn('Build Studio source unavailable: export-parse');await command.editReply('Choose a valid official tool_export.json.');return}
+        }catch{logger.warn('Build Studio source unavailable: export-parse');await command.editReply('Choose a valid official tool_export.json.');closeRenderer();return}
         const available=draft.cards()
-        if(!available.length){await command.editReply('No shareable sections found in that export.');return}
+        if(!available.length){await command.editReply('No shareable sections found in that export.');closeRenderer();return}
         if(!available.some(card=>card.selected))draft.setCards([available[0]!.id])
         const name=command.options.getString('name')?.trim()
-        if(name){try{draft.setTitle(name)}catch{await command.editReply('Choose a valid build name up to 48 characters.');return}}
+        if(name){try{draft.setTitle(name)}catch{await command.editReply('Choose a valid build name up to 48 characters.');closeRenderer();return}}
         const presetsByName = new Map<string, { title: string; values: Partial<Record<BuildStudioImportPresetDomain, string>> }>()
         for (const domain of Object.keys(domains) as BuildStudioImportPresetDomain[]) {
           for (const preset of result.presets[domain] ?? []) {
@@ -131,12 +155,13 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       } else return
 
       const platform = await platformPromise
+      const savedFactory=(platform as unknown as {createStudioDraftFromSnapshot?:(snapshot:BuildStudioSnapshot)=>Draft}).createStudioDraftFromSnapshot
       let includeImages = true
       let shareStage: 'idle' | 'authorize' | 'reserve' | 'finalize' | 'discord-send' = 'idle'
       const rawBackend = dependencies.backendForOwner(ownerId,artwork)
       const backend: StudioPublicationBackend = { ...rawBackend, async finalize(code, png) { shareStage = 'finalize'; return rawBackend.finalize(code,png) } }
       const publication = platform.createStudioPublicationSession({
-        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? dependencies.render(snapshot, code,artwork) : Promise.resolve([]),
+        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? renderer.render(snapshot, code,artwork) : Promise.resolve([]),
       })
       const rawDelivery = createBuildDiscordDelivery({
         client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery, allowDestination: dependencies.allowDeliveryDestination,
@@ -155,14 +180,17 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       let existingCursor: string | undefined
       let nextExistingCursor: string | null = null
       let canChooseAnother = false
+      let existingGeneration=0
       let pendingExisting:Promise<void>|undefined
       let pendingCode:string|undefined
       let pendingNote:string|undefined
+      let hydrationEdit:Promise<unknown>|undefined
       const previousExistingCursors: (string | undefined)[] = []
       let revision = 0
       let controls: ReturnType<typeof buildControls>
       let shownPreviewId: string | undefined
       let previewFingerprint: string | undefined
+      let measuredGeometry:{key:string;layout:BuildStudioSnapshot['layout']}|undefined
       let closed = false
       let active = false
       const show = (screen: Screen) => { state.screen = screen; state.page = 0 }
@@ -189,7 +217,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         if(!values.length||new Set(values).size!==values.length||values.some(id=>!known.has(id)))throw new Error('Invalid sections.')
         draft.setCards(values);adjustWidth()
       }
-      function view(note?: string) {
+      function view(note?: string,keepRevision=false) {
         const buttons: Parameters<typeof buildControls>[1]['buttons'] = []
         const menus:NonNullable<Parameters<typeof buildControls>[1]['menus']>=[]
         let title: string
@@ -199,12 +227,15 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           title='Your published builds';choices=state.choices;picker='Choose a build'
           if(previousExistingCursors.length)buttons.push({id:'existing-prev',title:'Previous'})
           if(nextExistingCursor)buttons.push({id:'existing-next',title:'Next'})
-        }else if(state.screen==='existing-loading'){
-          title='Loading build preview.'
-          buttons.push({id:'share',title:'Share',success:true})
-        }else if(existingShare){
-          title='Build preview'
-          if(canChooseAnother)buttons.push({id:'existing',title:'Choose another'})
+        }else if(state.screen==='existing-loading'||existingShare){
+          title=existingShare?'Build preview':'Loading build preview.'
+          if(canChooseAnother){
+            choices=state.choices.map(choice=>({...choice,selected:choice.id===pendingCode}))
+            if(choices.length>1)picker='Switch build'
+            if(previousExistingCursors.length)buttons.push({id:'existing-prev',title:'Previous builds'})
+            if(nextExistingCursor)buttons.push({id:'existing-next',title:'More builds'})
+          }
+          if(existingShare&&savedFactory&&existingShare.snapshot.schemaVersion>=3)buttons.push({id:'edit-saved',title:(existingShare.snapshot.boards?.length??1)>1?'Edit as one board':'Edit'})
           buttons.push({id:'share',title:'Share',success:true})
         }else{
           title='Build preview'
@@ -212,7 +243,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if(presetChoices.length)menus.push({id:'preset',title:'Preset',choices:[{id:'current',title:'Current loadout',selected:selectedPreset==='current'},...presetChoices.map((item,index)=>({id:String(index),title:item.title,selected:selectedPreset===String(index)}))]})
           if(cards.length>1)menus.push({id:'sections',title:'Sections',choices:cards,multiple:true})
           menus.push({id:'shape',title:'Board shape',choices:shapes.map(item=>({id:item.value,title:item.label,selected:layout.orientation===item.value}))})
-          if(dependencies!.gameBackground){
+          if(renderer.gameBackground){
             const image=layout.background?.image,selectedId=image&&'assetId'in image?image.assetId:undefined
             const backgrounds=STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24)
             menus.push({id:'background',title:'Background',choices:[{id:'none',title:'No background',selected:!image},...backgrounds.map(item=>({id:item.id,title:item.label,selected:item.id===selectedId}))]})
@@ -220,15 +251,16 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             if((backgroundPage+1)*24<STUDIO_GAME_BACKGROUNDS.length)buttons.push({id:'background-next',title:'More backgrounds'})
           }
           buttons.unshift({id:'style-toggle',title:layout.surface==='glass'?'Glass: On':'Glass: Off'})
-          if(state.screen==='preview')buttons.push({id:'share',title:'Share',success:true})
-          else buttons.push({id:'preview',title:'Retry preview',primary:true},{id:'link',title:'Preview link only'})
+          if(state.screen==='preview'&&!needsReplacement)buttons.push({id:'share',title:'Share',success:true})
+          else if(state.screen!=='preview')buttons.push({id:'preview',title:'Retry preview',primary:true},{id:'link',title:'Preview link only'})
         }
-        controls=buildControls('build:'+sessionId+':'+ ++revision,{choices,picker,page:state.page,buttons,menus})
+        controls=buildControls('build:'+sessionId+':'+(keepRevision?revision:++revision),{choices,picker,page:state.page,buttons,menus})
         const preview = state.screen === 'preview' ? state.preview : undefined
         const media = preview ? buildStudioDiscordMedia(preview.images) : undefined
         const replaceFiles = shownPreviewId !== preview?.previewId
         shownPreviewId = preview?.previewId
         if (preview) {
+          if(needsReplacement)note=note??'Choose a replacement background or solid card color. The original build is unchanged.'
           const embed = media?.embeds[0] ?? new EmbedBuilder()
           embed.setColor(0x27c4db).setTitle(preview.snapshot.boards?.[0]?.name ?? 'Build collage')
             .setDescription('Code: ' + preview.code).setFooter({ text: 'Private preview • Share posts in this channel' })
@@ -243,6 +275,10 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         return { content: title + (note ? '\n' + note : ''), components: controls.rows, embeds: [], ...(replaceFiles ? { attachments: [], files: [] } : {}), allowedMentions: { parse: [] } }
       }
 
+      function geometryKey(snapshot:BuildStudioSnapshot,title:string){
+        const {orientation,detail,labsPresentation,presentation,canvasWidth,canvasHeight,cardFormats,graphicStyle,headerIcons,cardLayout,order,variants,surface,glassOpacity}=snapshot.layout
+        return JSON.stringify({profile:snapshot.profile,title,orientation,detail,labsPresentation,presentation,canvasWidth,canvasHeight,cardFormats,graphicStyle,headerIcons,cardLayout,order,variants,surface,glassOpacity})
+      }
       async function preparePreview(withImages: boolean, fitShape=false) {
         let snapshot = draft.snapshot(); const title = draft.title()
         let fingerprint = JSON.stringify({ snapshot, title, withImages })
@@ -258,17 +294,22 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         }
         includeImages = withImages
         const started = Date.now()
-        let measured = await dependencies!.prepare(snapshot,artwork)
+        const geometry=geometryKey(snapshot,title),cached=measuredGeometry?.key===geometry?measuredGeometry.layout:undefined
+        let measured:BuildStudioSnapshot
+        if(cached){
+          const {pins,order,variants,canvasWidth,canvasHeight}=cached
+          measured={...snapshot,layout:{...snapshot.layout,pins,order,variants,canvasWidth,canvasHeight}}
+        }else measured=await renderer.prepare(snapshot,artwork,{targetSchemaVersion:4})
         // Dense defaults and explicit shape changes get at most one additional
         // canonical pack. Choose the closer natural frame, never pad a giant band.
-        if(fitShape&&(shapeExplicit||factCount(snapshot)>500)){
+        if(!cached&&fitShape&&(shapeExplicit||factCount(snapshot)>500)){
           const ratio=shapes.find(shape=>shape.value===snapshot.layout.orientation)!.ratio
           const density=occupancy(measured.layout),previousWidth=snapshot.layout.canvasWidth??1360
           const preferred=shapeWidth(measured.layout,ratio)
           const width=density<.94&&Math.abs(preferred-previousWidth)/previousWidth<=.08?(previousWidth>=3200?2560:previousWidth>=2560?3200:Math.min(3200,previousWidth+Math.max(320,Math.round(previousWidth*.25/16)*16))):preferred
           if((density<.94||shapeError(measured.layout,ratio)>.12)&&Math.abs(width-previousWidth)/previousWidth>.08){
             const {canvasHeight:_height,...layout}=snapshot.layout
-            const alternative=await dependencies!.prepare({...snapshot,layout:{...layout,canvasWidth:width,pins:[]}},artwork).catch(()=>undefined)
+            const alternative=await renderer.prepare({...snapshot,layout:{...layout,canvasWidth:width,pins:[]}},artwork,{targetSchemaVersion:4}).catch(()=>undefined)
             if(alternative&&((occupancy(alternative.layout)>density+.05&&density<.94)
               ||(occupancy(alternative.layout)>=density-.05&&shapeError(alternative.layout,ratio)<shapeError(measured.layout,ratio)))){
               measured=alternative
@@ -278,6 +319,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             }
           }
         }
+        measuredGeometry={key:geometryKey(snapshot,title),layout:measured.layout}
         const frozen = platform.freezeStudioDraftTitle(measured, title)
         state.preview = await publication.preview(ownerId, frozen)
         previewFingerprint = fingerprint
@@ -306,7 +348,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       function settleExisting(){
         const pending=pendingExisting
         if(!pending)return
-        void pending.then(async()=>{if(closed||active||pendingExisting!==pending)return;const payload=view(pendingNote);register();await interaction.editReply(payload).catch(()=>collector.stop('unavailable'))})
+        void pending.then(async()=>{if(closed||active||pendingExisting!==pending)return;const payload=view(pendingNote,true);register();const writing=interaction.editReply(payload).catch(()=>collector.stop('unavailable'));hydrationEdit=writing;await writing;if(hydrationEdit===writing)hydrationEdit=undefined})
       }
       if(initiallyLoadingExisting)settleExisting()
       async function loadExisting(cursor?: string) {
@@ -314,16 +356,18 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         const result = await dependencies!.listPublished(ownerId, cursor)
         existingCursor = cursor
         nextExistingCursor = result.nextCursor
-        state.choices = result.shares.map(item => ({ id: item.code, title: item.preset[0].toUpperCase() + item.preset.slice(1) + ' - ' + item.publishedAt.slice(0, 10) + ' - ' + item.code }))
+        state.choices = [...result.shares].sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).map(item => ({ id: item.code, title: item.preset[0].toUpperCase() + item.preset.slice(1) + ' - ' + item.publishedAt.slice(0, 10) + ' - ' + item.code }))
         existingShare = undefined
         state.preview = undefined
-        pendingExisting=undefined;pendingCode=undefined;pendingNote=undefined
+        existingGeneration++;pendingExisting=undefined;pendingCode=undefined;pendingNote=undefined
         show('existing')
         canChooseAnother = state.choices.length > 1 || Boolean(nextExistingCursor) || previousExistingCursors.length > 0
-        // If there is exactly one saved build, skip an unnecessary select.
-        if (state.choices.length === 1 && !canChooseAnother) stageExisting(state.choices[0]!.id)
+        // A useful latest preview opens by default; other builds remain switchable below it.
+        if(state.choices.length)stageExisting(state.choices[0]!.id)
       }
       function stageExisting(code:string){
+        const generation=++existingGeneration
+        existingShare=undefined;state.preview=undefined
         pendingCode=code;pendingNote=undefined;show('existing-loading')
         pendingExisting=(async()=>{
           const combined=dependencies!.readPublishedWithCover?await dependencies!.readPublishedWithCover(ownerId,code):undefined
@@ -331,15 +375,30 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if(!buildStudioCodesEqual(share.code,code)||Date.parse(share.expiresAt)<=Date.now())throw new Error('Build unavailable.')
           const image=combined?combined.png:share.pngAvailable&&dependencies!.publishedCover?await dependencies!.publishedCover(share.code,ownerId):undefined
           if(share.pngAvailable&&!image)throw new Error('Build cover unavailable.')
-          if(closed)return
+          if(closed||generation!==existingGeneration)return
           existingShare=share
           state.preview={code:share.code,snapshot:share.snapshot,images:image?[{boardId:'cover',png:image}]:[],previewId:'existing:'+share.code,revision:0}
           show('preview')
-        })().catch(()=>{pendingNote='Could not load this build. Try again.';show('existing')})
+        })().catch(()=>{if(generation===existingGeneration){pendingNote='Could not load this build. Try again.';show('existing')}})
       }
       async function pick(values:string[]){
         const item=values.length===1&&/^(?:0|[1-9]\d?)$/.test(values[0]??'')?controls.pageChoices[Number(values[0])]:undefined
-        if(item&&state.screen==='existing')stageExisting(item.id)
+        if(item&&(state.screen==='existing'||((state.screen==='existing-loading'||existingShare)&&item.id!==pendingCode)))stageExisting(item.id)
+      }
+      async function beginSavedEdit(){
+        if(!existingShare||!savedFactory)throw new Error('This build cannot be edited here.')
+        const previous=existingShare
+        const current=await dependencies!.readPublished!(ownerId,previous.code)
+        if(!buildStudioCodesEqual(current.code,previous.code)||current.publishedAt!==previous.publishedAt||Date.parse(current.expiresAt)<=Date.now())throw new Error('Build unavailable.')
+        const next=savedFactory(current.snapshot)
+        const layout=next.snapshot().layout,image=layout.background?.image
+        needsReplacement=!!image&&!('assetId'in image)
+        if(needsReplacement){const {background:_background,...rest}=layout;next.setLayout(rest)}
+        draft=next;editing=true;existingGeneration++;pendingExisting=undefined;pendingCode=undefined;existingShare=undefined;state.preview=undefined
+        measuredGeometry=undefined;previewFingerprint=undefined;presetChoices=[];selectedPreset='current';shapeExplicit=true
+        lastSettingsContent=JSON.stringify(draft.snapshot().profile);backgroundPage=0
+        beginRenderer();show('retry');await preparePreview(true,true)
+        return needsReplacement?'The original build is unchanged. Its uploaded background cannot be copied here. Choose a replacement background or solid card color before sharing.':undefined
       }
       async function changeAppearance(action:string,value:string){
         const snapshot=draft.snapshot(),layout=snapshot.layout
@@ -360,10 +419,10 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if(value==='none'&&!layout.background)return
           if(value==='none')draft.setLayout(rest)
           else{
-            if(!dependencies!.gameBackground||!STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24).some(item=>item.id===value))throw new Error('Invalid background.')
+            if(!renderer.gameBackground||!STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24).some(item=>item.id===value))throw new Error('Invalid background.')
             const previous=layout.background?.image
             if(previous&&'assetId'in previous&&previous.assetId===value)return
-            const image=await dependencies!.gameBackground(value)
+            const image=await renderer.gameBackground(value)
             draft.setLayout({...rest,surface:'glass',glassOpacity:BUILD_STUDIO_DEFAULT_GLASS_OPACITY,background:{image,fit:'cover',dim:0.6,x:0.5,y:0.5}})
           }
         }
@@ -380,6 +439,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         const action = component.customId.split(':').pop()
         try {
           await component.deferUpdate()
+          if(hydrationEdit)await hydrationEdit
           const loading = action === 'share' ? 'Sharing in this channel.'
             : action === 'preview' || action === 'link' ? 'Preparing your preview…'
             : action === 'existing' || action === 'existing-next' || action === 'existing-prev' ? 'Loading your saved builds…'
@@ -393,12 +453,13 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if(action==='background-prev'&&backgroundPage>0)backgroundPage--
           if(action==='background-next'&&(backgroundPage+1)*24<STUDIO_GAME_BACKGROUNDS.length)backgroundPage++
           if(action==='pick'&&component.isStringSelectMenu())await pick(component.values)
-          if(operation==='create'&&component.isStringSelectMenu()){
+          if(editing&&component.isStringSelectMenu()){
             if(action==='preset'&&component.values.length===1){selectPreset(component.values[0]!);await preparePreview(true,true)}
             if(action==='sections'){selectSections(component.values);await preparePreview(true,true)}
             if(action&&['shape','background'].includes(action)&&component.values.length===1)await changeAppearance(action,component.values[0]!)
           }
-          if(operation==='create'&&action==='style-toggle'&&component.isButton())await changeAppearance(action,'')
+          if(editing&&action==='style-toggle'&&component.isButton())await changeAppearance(action,'')
+          if(action==='edit-saved'&&component.isButton()){note=await beginSavedEdit()}
           if (action === 'preview' || action === 'link') {
             if (!draft.cards().some(card => card.selected)) note = 'Choose at least one card.'
             else {
@@ -406,7 +467,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             }
           }
           if(action==='share'&&state.screen==='existing-loading'){await pendingExisting;if(state.screen==='existing-loading'||!state.preview){note=pendingNote??'Could not load this build.';return}}
-          if (action === 'share' && state.screen === 'preview' && state.preview) {
+          if (action === 'share' && state.screen === 'preview' && state.preview && !needsReplacement) {
             shareStage = 'idle'
             let outcome: 'sent' | 'duplicate'
             if (existingShare) {
@@ -455,6 +516,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       })
       collector.on('end', (_collected, reason) => {
         closed = true
+        closeRenderer()
         registry.unregister(sessionId)
         if (reason === 'time' || reason === 'unavailable') {
           if (!existingShare && state.preview && publication.phase === 'ready') void backend.discard(state.preview.code).catch(() => {})
