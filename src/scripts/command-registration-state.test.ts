@@ -88,6 +88,15 @@ describe('registration state', () => {
 });
 
  describe('commandOptionsMatch', () => {
+  it('accepts actual provider omission of the top-level options list for an optionless command', () => {
+    expect(commandOptionsMatch([], undefined)).toBe(true);
+    expect(commandOptionsMatch(undefined, [])).toBe(true);
+    expect(commandOptionsMatch([], [{name:'export',type:11}])).toBe(false);
+    expect(commandOptionsMatch([{name:'export',type:11}], undefined)).toBe(false);
+    expect(commandOptionsMatch([], {})).toBe(false);
+    expect(commandOptionsMatch([], null)).toBe(false);
+    expect(commandOptionsMatch(undefined, null)).toBe(false);
+  });
   it('accepts Discord omission of empty options and object key reordering', () => {
     expect(commandOptionsMatch([{ name: 'export', type: 1, options: [] }], [{ type: 1, name: 'export' }])).toBe(true);
   });

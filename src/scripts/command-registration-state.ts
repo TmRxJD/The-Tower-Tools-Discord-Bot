@@ -86,5 +86,9 @@ export function commandOptionsMatch(expected: unknown, actual: unknown): boolean
     }
     return value;
   }
+  // A slash command with no parameters serializes as [] in discord.js;
+  // Discord's own readback can omit the top-level options field entirely.
+  const emptyOptions = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);
+  if (emptyOptions(expected) || emptyOptions(actual)) return emptyOptions(expected) && emptyOptions(actual);
   return hashCommandPayload([normalize(expected)], 'options') === hashCommandPayload([normalize(actual)], 'options');
 }
