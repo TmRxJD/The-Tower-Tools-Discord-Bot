@@ -42,7 +42,7 @@ function exportWithModulePair() {
   }))
 }
 
-async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>, options: Record<string,string> = {}, start = true) {
+async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>, options: Record<string,string> = {}, start = true, operation: 'create'|'share' = 'create') {
   const registry = new ScopedInteractionSessionRegistry()
   let update: (interaction: MessageComponentInteraction) => Promise<void> = async () => {}
   let end = (_collected: unknown, _reason: string) => {}
@@ -57,6 +57,12 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   const message = {
     id: 'private-message',
     createMessageComponentCollector(options: { filter: typeof filter }) { filter = options.filter; return collector },
+    async awaitMessageComponent(options: { filter: (item: unknown) => boolean }) {
+      const id = getComponent('customize')?.custom_id
+      const item = makeComponent(id!)
+      if (!options.filter(item)) throw new Error('Invalid test customize')
+      return item
+    },
   }
   const valid = new PermissionsBitField([
     PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads,
@@ -94,9 +100,33 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     components?: { toJSON(): { components: { custom_id: string; options?: { label: string; value: string; default?: boolean }[] }[] } }[] }
   const edits: Payload[] = []
   const deferReply = vi.fn(async () => {})
+  const editReply = vi.fn(async (payload: Payload | string) => { edits.push(typeof payload === 'string' ? {content:payload} : payload) })
+  const reply = vi.fn(async (payload: Payload) => { edits.push(payload) })
+  let shownModal: { custom_id: string; components: { type:number; component?: { type:number;custom_id:string;value?:string;options?:{label:string;value:string;default?:boolean}[] } }[] } | undefined
+  const modalAck = vi.fn(async (payload?: Payload) => { if(payload) edits.push(payload) })
+  const showModal = vi.fn(async (modal: { toJSON(): typeof shownModal }) => { shownModal = modal.toJSON() })
+  const makeModal = async ({ filter }: { filter: (item: unknown) => boolean }, actor=owner) => {
+    const select = (id:string) => shownModal?.components.find(label=>label.component?.custom_id===id)?.component
+    const item = { customId: shownModal!.custom_id, user: { id: actor }, guildId, channelId,
+      isButton: () => false, isStringSelectMenu: () => false, isUserSelectMenu: () => false, isRoleSelectMenu: () => false, isMentionableSelectMenu: () => false, isChannelSelectMenu: () => false, isModalSubmit: () => true, isFromMessage: () => true,
+      deferUpdate: modalAck, reply: modalAck, editReply, fetchReply: async()=>message, replied:true, deferred:false,
+      fields: {
+        getTextInputValue: (id:string) => options.name ?? select(id)?.value ?? '',
+        getStringSelectValues: (id:string) => {
+          if (id==='sections') return options.sections ? options.sections.split(',') : select(id)?.options?.filter(option=>option.default).map(option=>option.value) ?? []
+          if (id==='style') return [options.style ?? select(id)?.options?.find(option=>option.default)?.value ?? 'solid']
+          if (id==='background') return [options.background ?? 'none']
+          if (id==='preset') return [options.preset ?? 'current']
+          return []
+        },
+      },
+    }
+    if (!filter(item)) throw new Error('Rejected test modal')
+    return item
+  }
   const interaction = {
-    user: { id: owner }, options: {}, guildId, channelId, client,
-    deferReply, editReply: vi.fn(async (payload: Payload) => { edits.push(payload) }),
+    user: { id: owner }, options: {getSubcommand:()=>operation,getAttachment:()=>upload?{name:'tool_export.json'}:null}, guildId, channelId, client,
+    deferReply, editReply, reply, showModal, awaitModalSubmit:makeModal,
     fetchReply: async () => message,
   }
   let latest = exportWithDamage(12)
@@ -122,55 +152,23 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   function getComponent(action: string) {
     return edits.at(-1)?.components?.flatMap(row => row.toJSON().components).find(component => component.custom_id.endsWith(':' + action))
   }
-  let shownModal: { custom_id: string; components: unknown[] } | undefined
-  const modalAck = vi.fn(async () => {})
-  async function click(id: string | undefined, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
-    expect(id).toBeDefined()
+  function makeComponent(id: string, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
     const select = Boolean(input?.values)
-    const component = {
+    return {
       user: { id: input?.actor ?? owner }, message: { id: input?.message ?? message.id },
       customId: id, values: input?.values, isButton: () => !select, isStringSelectMenu: () => select,
-      isModalSubmit: () => false, deferUpdate: vi.fn(async () => {}),
-      showModal: vi.fn(async (modal: { toJSON(): typeof shownModal }) => { shownModal = modal.toJSON() }),
-      awaitModalSubmit: async ({ filter }: { filter: (item: unknown) => boolean }) => {
-        const item = { customId: shownModal!.custom_id, user: { id: input?.actor ?? owner }, guildId, channelId,
-          isButton: () => false, isStringSelectMenu: () => false, isUserSelectMenu: () => false, isRoleSelectMenu: () => false, isMentionableSelectMenu: () => false, isChannelSelectMenu: () => false, isModalSubmit: () => true, isFromMessage: () => true,
-          deferUpdate: modalAck, fields: { getUploadedFiles: () => new Map([['file', { name: 'tool_export.json' }]]) as Map<string, unknown> & { first(): unknown }, getTextInputValue: () => options.name ?? 'Farming test' },
-        }
-        const files = item.fields.getUploadedFiles()
-        files.first = () => files.values().next().value
-        item.fields.getUploadedFiles = () => files
-        if (!filter(item)) throw new Error('Rejected test modal')
-        return item
-      },
+      isModalSubmit: () => false, deferUpdate: vi.fn(async () => {}), showModal,
+      awaitModalSubmit: (options: { filter:(item:unknown)=>boolean })=>makeModal(options,input?.actor ?? owner),
     } as unknown as MessageComponentInteraction
+  }
+  async function click(id: string | undefined, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
+    expect(id).toBeDefined()
+    const component=makeComponent(id!,input)
     if (filter(component) || input?.force) await update(component)
   }
-  if (start) {
-    await click(getComponent('create')?.custom_id)
-    await click(getComponent(upload ? 'upload' : 'latest')?.custom_id)
-    if (options.name || options.style || options.background) {
-      await click(getComponent('appearance')?.custom_id)
-      if (options.name) await click(getComponent('rename')?.custom_id)
-      if (options.style) {
-        await click(getComponent('style')?.custom_id)
-        const style = edits.at(-1)?.components?.flatMap(row=>row.toJSON().components).find(component=>component.custom_id.endsWith(':pick'))
-        const value = style?.options?.find(option=>option.label.toLowerCase()===options.style)?.value
-        expect(value).toBeDefined()
-        await click(getComponent('pick')?.custom_id,{values:[value!]})
-      }
-      if (options.background) {
-        await click(getComponent('background')?.custom_id)
-        const bg = edits.at(-1)?.components?.flatMap(row=>row.toJSON().components).find(component=>component.custom_id.endsWith(':pick'))
-        const value = bg?.options?.find(option=>option.label.toLowerCase()===options.background)?.value
-        expect(value).toBeDefined()
-        await click(getComponent('pick')?.custom_id,{values:[value!]})
-      }
-      await click(getComponent('cards')?.custom_id)
-    }
-  }
+  if(start && operation==='create' && getComponent('edit')) await click(getComponent('edit')?.custom_id)
   return {
-    shownModal: () => shownModal, modalAck,
+    shownModal: () => shownModal, modalAck, reply, showModal,
     send, render, finalize, discard, deferReply, edits, dependencies, reserveDelivery, click,
     componentId: (action: string) => getComponent(action)?.custom_id,
     menuOptions: () => getComponent('pick')?.options ?? [],
@@ -183,21 +181,47 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
 }
 
 describe('/build command', () => {
-  it('opens with no slash options and acknowledges the owner-only private file upload modal before reading bytes', async () => {
+  it('scans explicit upload before the native preset/section modal, then shows one Share with immediate ack and no extra target screen', async () => {
     const h = await harness(true, {}, {}, false)
     const data = createBuildCommand(()=>undefined).data
-    expect(data).toMatchObject({description:'Create or share a build collage'})
-    expect(data.options ?? []).toEqual([])
-    expect(h.componentId('create')).toBeDefined()
-    expect(h.componentId('existing')).toBeDefined()
-    expect(h.dependencies.readUpload).not.toHaveBeenCalled()
-    await h.click(h.componentId('create'))
-    await h.click(h.componentId('upload'))
-    expect(h.shownModal()?.components).toEqual([expect.objectContaining({type:18, component:expect.objectContaining({type:19, custom_id:'export', min_values:1,max_values:1})})])
-    expect(h.modalAck).toHaveBeenCalledOnce()
+    expect(data).toMatchObject({description:'Create or share a build collage',options:[{name:'create',type:1,options:[{type:11,name:'export'}]},{name:'share',type:1}]})
     expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
-    expect(h.modalAck.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(h.dependencies.readUpload!).mock.invocationCallOrder[0])
-    expect(h.edits.at(-1)?.content).toMatch(/^Build cards/)
+    expect(h.showModal.mock.invocationCallOrder[0]).toBeGreaterThan(vi.mocked(h.dependencies.readUpload!).mock.invocationCallOrder[0])
+    expect(h.shownModal()?.components.some(label=>label.component?.custom_id==='sections')).toBe(false)
+    expect(h.modalAck).toHaveBeenCalledOnce()
+    expect(h.modalAck.mock.invocationCallOrder[0]).toBeLessThan(h.render.mock.invocationCallOrder[0])
+    expect(h.componentId('share')).toBeDefined()
+    expect(h.componentId('servers')).toBeUndefined()
+    expect(h.componentId('here')).toBeUndefined()
+    const before=h.render.mock.calls.length
+    await h.click(h.componentId('share'))
+    expect(h.edits.some(edit=>edit.content==='Sharing in this channel…')).toBe(true)
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.render).toHaveBeenCalledTimes(before)
+    expect(h.reserveDelivery).toHaveBeenCalledWith(expect.any(String),guildId+'/'+channelId)
+  })
+  it('populates real available sections from the scanned source and honors a multi-selection',async()=>{
+    const combined=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),...JSON.parse(exportWithModulePair().toString())}))
+    const h=await harness(true,{readUpload:async()=>combined},{sections:'modules,labs'},false)
+    const sections=h.shownModal()?.components.find(label=>label.component?.custom_id==='sections')?.component
+    expect(sections?.options?.map(option=>option.value)).toEqual(expect.arrayContaining(['modules','labs']))
+    expect(h.snapshot().layout.order).toEqual(expect.arrayContaining(['modules','labs']))
+    expect(h.componentId('share')).toBeDefined()
+  })
+  it('offers only actually named saved presets and applies the chosen deck before rendering',async()=>{
+    const source=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),VersionNumber:1330,ModuleInventory:[],CardLevel:[7,7,7],CardCount:[80,80,80],CardUnlocked:[true,true,true],CardActive:[true,true,false],PresetName:['Farming example','Tournament example'],CurrentPreset:0,SlotPresetCardInt:[[0,1],[1,2]],SlotPresetCardAssignedBool:[[true,true],[true,true]]}))
+    const h=await harness(true,{readUpload:async()=>source},{preset:'1'},false)
+    const choices=h.shownModal()?.components.find(label=>label.component?.custom_id==='preset')?.component?.options
+    expect(choices?.map(option=>option.label)).toEqual(['Current loadout','Farming example','Tournament example'])
+    expect(h.snapshot().boards?.[0].name).toBe('Tournament example')
+    expect(h.componentId('share')).toBeDefined()
+  })
+  it('acknowledges a slow import before the deadline and offers exactly one Customize action',async()=>{
+    const h=await harness(true,{readUpload:async()=>{await new Promise(resolve=>setTimeout(resolve,1800));return exportWithDamage(20)}},{},false)
+    expect(h.reply).toHaveBeenCalledOnce()
+    expect(h.edits.some(edit=>edit.content==='Scanning your export…')).toBe(true)
+    expect(h.edits.some(edit=>edit.content==='Export ready.'&&edit.components?.length===1)).toBe(true)
+    expect(h.componentId('share')).toBeDefined()
   })
   it('sets title, style and genuine immutable background in the editor instead of slash options', async () => {
     const {STUDIO_GAME_BACKGROUND_ASSETS}=await import('@tmrxjd/platform/tools/build-studio/build-studio-background-catalog')
@@ -215,20 +239,28 @@ describe('/build command', () => {
     const share = {code,snapshot,pngAvailable:true,publishedAt:'2026-12-29T01:00:00.000Z',expiresAt:'2099-01-29T01:00:00.000Z'}
     const list = vi.fn(async()=>({shares:[{code,pngAvailable:true,publishedAt:share.publishedAt,expiresAt:share.expiresAt,preset:'farming' as const,sections:[]}],nextCursor:null}))
     const read = vi.fn(async()=>share), cover=vi.fn(async()=>png)
-    const h=await harness(false,{listPublished:list,readPublished:read,publishedCover:cover},{},false)
-    await h.click(h.componentId('existing'))
+    const h=await harness(false,{listPublished:list,readPublished:read,publishedCover:cover},{},false,'share')
     expect(list).toHaveBeenCalledExactlyOnceWith(owner,undefined)
-    expect(h.menuOptions()[0].label).toContain(code)
-    await h.click(h.componentId('pick'),{values:['0']})
+    expect(h.componentId('pick')).toBeUndefined()
+    expect(h.componentId('existing')).toBeUndefined()
     expect(read).toHaveBeenCalledWith(owner,code)
     expect(cover).toHaveBeenCalledWith(code,owner)
     expect(h.edits.at(-1)?.files?.[0].attachment).toEqual(png)
-    await h.click(h.componentId('here'))
     await h.click(h.componentId('share'))
     expect(h.send).toHaveBeenCalledOnce()
     expect(h.finalize).not.toHaveBeenCalled()
     expect(h.render).not.toHaveBeenCalled()
     expect(h.dependencies.latest).not.toHaveBeenCalled()
+  })
+  it('retains the scanned draft when a selected background is unavailable',async()=>{
+    const h=await harness(true,{gameBackground:async()=>{throw new Error('unavailable')}},{background:'arcade'},false)
+    expect(h.edits.at(-1)?.content).toContain('Review your available options')
+    expect(h.componentId('appearance')).toBeDefined()
+    expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
+    expect(h.render).not.toHaveBeenCalled()
+    await h.click(h.componentId('preview'))
+    expect(h.componentId('share')).toBeDefined()
+    expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
   })
   it('uses one Substats option for every primary and assist substat before publication', async () => {
     const h = await harness(true, { readUpload: async () => exportWithModulePair() })
@@ -266,7 +298,6 @@ describe('/build command', () => {
     expect(h.menuOptions().find(option => option.label === 'Substats')?.default).toBe(false)
     await h.click(h.componentId('cards'))
     await h.click(h.componentId('link'))
-    await h.click(h.componentId('here'))
     await h.click(h.componentId('share'))
     expect(h.finalize).toHaveBeenCalledOnce()
     const shared = await h.finalize.mock.results[0].value
@@ -297,7 +328,6 @@ describe('/build command', () => {
     const [websiteImage] = await client.render(snapshot, code,[])
     expect(image).toEqual(Buffer.from(websiteImage.png))
     h.replaceLatest()
-    await h.click(h.componentId('here'))
     await h.click(h.componentId('share'))
     expect(h.send).toHaveBeenCalledOnce()
     expect(render).toHaveBeenCalledOnce()
@@ -308,17 +338,13 @@ describe('/build command', () => {
     expect(h.payload().enforceNonce).toBe(true)
   },120000)
 
-  it('sends the private preview bytes after explicit cross-server confirmation, independently of a newer export', async () => {
+  it('sends the frozen preview once directly to the invoking channel, independently of a newer export', async () => {
     const h = await harness()
     expect(h.dependencies.latest).toHaveBeenCalledWith(owner)
     await h.click(h.componentId('preview'))
     const image = h.edits.at(-1)?.files?.[0].attachment
     expect(image).toEqual(png)
     h.replaceLatest()
-    await h.click(h.componentId('servers'))
-    await h.click(h.componentId('pick'), { values: ['0'] })
-    await h.click(h.componentId('pick'), { values: ['0'] })
-    expect(h.edits.at(-1)?.content).toContain('another-channel')
     expect(h.send).not.toHaveBeenCalled()
     const share = h.componentId('share')
     await h.click(share, { actor: botId, force: true })
@@ -327,7 +353,7 @@ describe('/build command', () => {
     await Promise.all([h.click(share), h.click(share)])
     expect(h.send).toHaveBeenCalledTimes(1)
     expect(h.render).toHaveBeenCalledOnce()
-    expect(h.reserveDelivery).toHaveBeenCalledWith(expect.any(String), otherGuildId + '/' + otherChannelId)
+    expect(h.reserveDelivery).toHaveBeenCalledWith(expect.any(String), guildId + '/' + channelId)
     expect(h.finalize.mock.calls[0][0]).toBe(code)
     expect(Buffer.from(h.finalize.mock.calls[0][1]!)).toEqual(image)
     expect(h.payload().content).toBe('https://fixture.example/builds?code=' + code)
@@ -341,12 +367,11 @@ describe('/build command', () => {
   it('invalidates Back to Edit controls and denies changed permissions after reserving', async () => {
     const h = await harness()
     await h.click(h.componentId('preview'))
-    await h.click(h.componentId('here'))
     const previous = h.componentId('share')
     await h.click(h.componentId('edit'))
-    expect(h.discard).toHaveBeenCalledWith(code)
+    expect(h.discard).not.toHaveBeenCalled()
     await h.click(h.componentId('preview'))
-    await h.click(h.componentId('here'))
+    expect(h.render).toHaveBeenCalledOnce()
     await h.click(previous, { force: true })
     expect(h.send).not.toHaveBeenCalled()
     h.reserveDelivery.mockImplementationOnce(async () => { h.setPermission(false); return true })
@@ -360,7 +385,6 @@ describe('/build command', () => {
     const h = await harness()
     h.channel.type = ChannelType.PrivateThread
     await h.click(h.componentId('preview'))
-    await h.click(h.componentId('here'))
     h.setPrivateMember(false)
     await h.click(h.componentId('share'))
     expect(h.reserveDelivery).not.toHaveBeenCalled()
@@ -372,19 +396,17 @@ describe('/build command', () => {
   })
 
   it('imports an explicit upload and offers a link-only preview after media rejection', async () => {
-    const h = await harness(true)
+    const render = vi.fn(async()=>[{boardId:'main',png:Buffer.alloc(1_250_001)}])
+    const h = await harness(true,{render},{},false)
     expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
     expect(h.dependencies.latest).not.toHaveBeenCalled()
-    h.render.mockResolvedValueOnce([{ boardId: 'main', png: Buffer.alloc(1_250_001) }])
-    await h.click(h.componentId('preview'))
-    expect(h.edits.at(-1)?.content).toContain('Try a smaller collage')
+    expect(h.edits.at(-1)?.content).toContain('smaller collage')
     expect(h.discard).toHaveBeenCalledWith(code)
     await h.click(h.componentId('link'))
-    expect(h.edits.at(-1)?.content).toBe('Private link preview')
-    await h.click(h.componentId('here'))
+    expect(h.componentId('share')).toBeDefined()
     await h.click(h.componentId('share'))
     expect(h.finalize).toHaveBeenCalledWith(code, undefined)
-    expect(h.render).toHaveBeenCalledOnce()
+    expect(render).toHaveBeenCalledOnce()
     expect(h.payload().files).toEqual([])
     expect(h.payload().content).toBe('https://fixture.example/builds?code=' + code)
   })

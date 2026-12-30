@@ -100,6 +100,19 @@ describe('registration state', () => {
   it('accepts Discord omission of empty options and object key reordering', () => {
     expect(commandOptionsMatch([{ name: 'export', type: 1, options: [] }], [{ type: 1, name: 'export' }])).toBe(true);
   });
+  it('accepts provider defaults for direct create/share subcommands without losing nested option semantics', () => {
+    const expected = [
+      { type:1, name:'create', description:'Create a build collage', options:[{type:11,name:'export',description:'tool_export.json (omit to use your latest export)',required:false}] },
+      { type:1, name:'share', description:'Share one of your saved build collages', options:[] },
+    ]
+    const provider = [
+      {type:1,name:'create',name_localizations:null,description:'Create a build collage',description_localizations:null,options:[{type:11,name:'export',description:'tool_export.json (omit to use your latest export)',name_localizations:null,description_localizations:null}]},
+      {type:1,name:'share',name_localizations:null,description:'Share one of your saved build collages',description_localizations:null},
+    ]
+    expect(commandOptionsMatch(expected, provider)).toBe(true)
+    expect(commandOptionsMatch(expected, [{...provider[0], options:[]},provider[1]])).toBe(false)
+    expect(commandOptionsMatch(expected, [provider[0],{...provider[1],options:[{type:3,name:'unexpected'}]}])).toBe(false)
+  })
   it('accepts the actual Discord readback form for the four Build Studio options', () => {
     const expected = [
       { type: 11, name: 'export', description: 'Official tool_export.json', required: false },

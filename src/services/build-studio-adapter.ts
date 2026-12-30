@@ -102,8 +102,14 @@ export function createBuildDiscordDelivery(input: {
       const channel = await channelFor(destination)
       if (!channel || input.allowDestination?.(destination) === false) throw new Error('Could not send to the destination.')
       const url = input.functionPreviewUrl ? buildStudioSharePreviewUrl(input.functionPreviewUrl, share.code) : buildStudioSharePageUrl(input.siteBaseUrl, share.code)
+      const media = buildStudioDiscordMedia(images)
+      const first = media.embeds[0] ?? new EmbedBuilder()
+      first.setColor(0x27c4db).setTitle(share.snapshot.boards?.[0]?.name ?? 'Build collage').setURL(url)
+        .setDescription('Build code: **' + share.code + '**')
+        .setFooter({ text: 'The Tower Run Tracker • Build Studio' })
+      if (share.snapshot.preset !== 'custom') first.addFields({ name: 'Preset', value: share.snapshot.preset, inline: true })
       await channel.send({
-        ...buildStudioDiscordMedia(images),
+        files: media.files, embeds: media.embeds.length ? media.embeds : [first],
         content: url,
         allowedMentions: { parse: [] },
         nonce: digest(key).slice(0, 25),

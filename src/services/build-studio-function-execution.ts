@@ -1,5 +1,6 @@
 import { Account, Client, ExecutionMethod, Functions } from 'node-appwrite'
 import { z } from 'zod'
+import { logger } from '../core/logger'
 import { requireStudioGuestTestContext } from './build-studio-guest-test'
 import { BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioCodeSchema, buildStudioCommandSchema } from '@tmrxjd/platform/tools/build-studio'
 
@@ -62,8 +63,10 @@ export function createStudioDevExecutionTransport(config: StudioDevExecutionConf
     let raw: unknown
     try {
       raw = await boundedExecution(functions.createExecution(config.functionId, body, false, path, method, { authorization: 'Bearer ' + token }))
-    } catch {
-      // Never expose session credentials, SDK request headers or provider error bodies.
+    } catch (error) {
+      // Keep only a numeric provider status, never SDK messages/headers/body or credentials.
+      const status = error && typeof error === 'object' && 'code' in error && typeof error.code === 'number' && Number.isInteger(error.code) && error.code >= 400 && error.code <= 599 ? error.code : undefined
+      logger.warn('Build Studio Dev execution failed' + (status ? ' HTTP ' + status : ' without a confirmed provider response') + '.')
       throw new Error('Build Studio Dev execution was not confirmed. Do not repeat a share until its state is checked.')
     }
     const parsed = executionSchema.safeParse(raw)

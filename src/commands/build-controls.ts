@@ -10,7 +10,7 @@ export function buildControls(prefix: string, options: {
   picker?: string
   page?: number
   multiple?: boolean
-  buttons: { id: string; title: string; primary?: boolean }[]
+  buttons: { id: string; title: string; primary?: boolean; success?: boolean }[]
 }) {
   const rows: Row[] = []
   const choices = options.choices ?? []
@@ -41,7 +41,7 @@ export function buildControls(prefix: string, options: {
       const id = prefix + ':' + button.id
       ids.push(id)
       return new ButtonBuilder().setCustomId(id).setLabel(button.title)
-        .setStyle(button.primary ? ButtonStyle.Primary : ButtonStyle.Secondary)
+        .setStyle(button.success ? ButtonStyle.Success : button.primary ? ButtonStyle.Primary : ButtonStyle.Secondary)
     })
     for(let offset=0;offset<components.length;offset+=5)rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(components.slice(offset,offset+5)))
   }
