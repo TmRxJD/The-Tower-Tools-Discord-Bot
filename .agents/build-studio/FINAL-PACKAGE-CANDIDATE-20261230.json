@@ -1,0 +1,26 @@
+{
+  "websiteCodeRevision": "932740e3ea197e73d4282ab1a563bb4782894068",
+  "platform": {
+    "archive": "D:\\Projects\\build-studio-glass-fit-20261230\\temp\\dev-platform-puzzle-ready\\tmrxjd-platform-0.2.9.tgz",
+    "bytes": 2353917,
+    "sha256": "1e66b61f500da117b9f23c0aba997939f4d84fbc37b2f3ede7ea004ca81c4821",
+    "integrity": "sha512-TLyTm0lgKNBJ3saJZPLAsFCAGMU1f8TN4wV4060sCDU7+r/h1x2v82Q7UsBhd5iHhZ17GkD0Cypr6km65Fqfaw=="
+  },
+  "sdk": "0.14.4",
+  "renderer": "canonical installed Platform artifact, no duplicate implementation",
+  "currentParity": {
+    "strictPass": false,
+    "width": 3200,
+    "height": 2349,
+    "mismatchPixels": 984,
+    "bbox": [
+      379,
+      786,
+      415,
+      821
+    ],
+    "scope": "one Bot artwork resampling; text,values,layout unchanged; strict oracle retained"
+  },
+  "legacyParity": "exact pass",
+  "remoteActions": "none"
+}
