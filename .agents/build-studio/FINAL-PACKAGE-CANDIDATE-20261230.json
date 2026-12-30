@@ -22,5 +22,9 @@
     "scope": "one Bot artwork resampling; text,values,layout unchanged; strict oracle retained"
   },
   "legacyParity": "exact pass",
-  "remoteActions": "none"
+  "remoteActions": "Package publication approved and complete; CI-only branch push next; no main push or production deployment",
+  "resolution": "exact public registry Platform0.2.9 / SDK0.14.4 / Languages0.1.23",
+  "publication": "approved exact archive verified by downloaded byte hash in both registries",
+  "devBranch": "platform-registry-check/build-studio-dev-20261230",
+  "ci": "21 focused synthetic tests pass locally,1 renderer-specific fixture skipped; no bot login or deploy"
 }

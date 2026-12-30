@@ -62,7 +62,7 @@
   "dependencies": {
     "@huggingface/transformers": "^3.8.1",
     "@napi-rs/canvas": "^0.1.97",
-    "@tmrxjd/platform": "file:artifacts/tmrxjd-platform-0.2.9.tgz",
+    "@tmrxjd/platform": "0.2.9",
     "broadcast-channel": "7.3.0",
     "canvas": "^3.2.1",
     "dexie": "^4.3.0",
@@ -75,7 +75,7 @@
     "sqlite3": "^5.1.7",
     "thetowersdk": "0.14.4",
     "zod": "4.6.7",
-    "@tmrxjd/tracker-languages": "file:artifacts/tmrxjd-tracker-languages-0.1.23.tgz",
+    "@tmrxjd/tracker-languages": "0.1.23",
     "playwright": "1.51.0",
     "yaml": "2.8.2"
   },
@@ -106,9 +106,9 @@
     ],
     "overrides": {
       "@tmrxjd/platform>thetowersdk": "0.14.4",
-      "@tmrxjd/platform>@tmrxjd/tracker-languages": "file:artifacts/tmrxjd-tracker-languages-0.1.23.tgz",
+      "@tmrxjd/platform>@tmrxjd/tracker-languages": "0.1.23",
       "thetowersdk": "0.14.4",
-      "@tmrxjd/tracker-languages": "file:artifacts/tmrxjd-tracker-languages-0.1.23.tgz",
+      "@tmrxjd/tracker-languages": "0.1.23",
       "rollup": "4.70.2"
     }
   }
