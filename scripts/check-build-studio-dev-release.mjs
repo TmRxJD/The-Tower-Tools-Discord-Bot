@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import{readFileSync,existsSync}from'node:fs'
 import{createRequire}from'node:module'
-const expected='sha512-TLyTm0lgKNBJ3saJZPLAsFCAGMU1f8TN4wV4060sCDU7+r/h1x2v82Q7UsBhd5iHhZ17GkD0Cypr6km65Fqfaw=='
+const expected='sha512-yd8HWe/Kbw46Lr/dVus5AdzV0/BYHbc28WWq0UyolluCN2QMO4Tg4xS0mziFN6wl7GyD6EoQTQ0e472jbXrEWA=='
 const manifest=JSON.parse(readFileSync('package.json','utf8'))
-assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.9')
+assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.10')
 assert.equal(manifest.dependencies.thetowersdk,'0.14.4')
-const response=await fetch('https://registry.npmjs.org/@tmrxjd%2fplatform/0.2.9',{signal:AbortSignal.timeout(15000)})
+const response=await fetch('https://registry.npmjs.org/@tmrxjd%2fplatform/0.2.10',{signal:AbortSignal.timeout(15000)})
 assert.equal(response.status,200)
 const metadata=await response.json()
 assert.equal(metadata.dist.integrity,expected)
@@ -15,4 +15,4 @@ if(process.argv.includes('--installed')){
  const{createStudioDraft}=require('@tmrxjd/platform/tools/build-studio')
  assert.equal(typeof createStudioDraft,'function')
 }
-console.log('Exact approved Platform 0.2.9 registry/artifact contract verified; no bot login or deployment.')
+console.log('Exact approved Platform 0.2.10 registry/artifact contract verified; no bot login or deployment.')

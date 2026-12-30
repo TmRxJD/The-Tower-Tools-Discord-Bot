@@ -1,0 +1,26 @@
+{
+  "version": "0.2.10",
+  "sourceCommit": "965dcb05ee78fcaed9bf7f4f4899ec2a56b3aa10",
+  "ownerApproval": "2026-12-30 10:37:10 America/Phoenix: Publish patch and update Dev",
+  "sha256": "db1dd4bcf20b4f51aa82b5344339496bd693e437865875f6470e211803a1fae1",
+  "integrity": "sha512-yd8HWe/Kbw46Lr/dVus5AdzV0/BYHbc28WWq0UyolluCN2QMO4Tg4xS0mziFN6wl7GyD6EoQTQ0e472jbXrEWA==",
+  "bytes": 2348396,
+  "registries": {
+    "npm": "fresh HTTP normal+cache-miss bytes verified",
+    "github": "fresh empty-cache download bytes verified"
+  },
+  "sdk": "0.14.4 unchanged",
+  "languages": "0.1.23 unchanged",
+  "privateInputs": false,
+  "websiteBranch": "develop",
+  "botBranch": "platform-registry-check/build-studio-dev-20261230",
+  "productionChanges": false,
+  "fanout": false,
+  "scopedChecks": [
+    "16 footprint/paint tests",
+    "5 DPR installed matrix; disjoint/pins unchanged",
+    "private19-card64-roll actual import",
+    "actual Codex browser accepted by parent"
+  ],
+  "note": "npm initially accepted HTTP202 before tarball propagation; no consumer push until fresh normal downloads passed."
+}
