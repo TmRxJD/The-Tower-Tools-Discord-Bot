@@ -937,7 +937,7 @@ packages:
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
   '@tmrxjd/platform@file:artifacts/tmrxjd-platform-0.2.9.tgz':
-    resolution: {integrity: sha512-ZaP8p6nVAmUEU9aau+KI+epMJwMY8WOQtHUuEUNFxT2Bxm5tE6MuqdYHEpG8G+z8EbOxgjFdi3qu/GIL+bRXfQ==, tarball: file:artifacts/tmrxjd-platform-0.2.9.tgz}
+    resolution: {integrity: sha512-rC47BggSSN96WigOZjdifuPNNx4xUJDUGEhuTQPoxK03BMVrLAAk06Rrbfe5V/4D0VUg+5pxP/qwjvldkPyaDA==, tarball: file:artifacts/tmrxjd-platform-0.2.9.tgz}
     version: 0.2.9
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8

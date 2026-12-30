@@ -1,3 +1,4 @@
+import { BUILD_STUDIO_DEFAULT_GLASS_OPACITY } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
 import { escapeMarkdown, MessageFlags, SlashCommandBuilder, type Attachment, type ChatInputCommandInteraction } from 'discord.js'
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend } from '@tmrxjd/platform/tools/build-studio'
@@ -9,7 +10,7 @@ import { buildControls, type BuildChoice } from './build-controls'
 import { buildChannels, buildServers } from './build-destinations'
 import { BUILD_STUDIO_BOARD_SURFACES } from '@tmrxjd/platform/tools/build-studio/build-studio-surfaces'
 import { STUDIO_GAME_BACKGROUNDS } from '@tmrxjd/platform/tools/build-studio/build-studio-background-catalog'
-import type { StudioArtworkBytes } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
+import type { StudioArtworkBytes,StudioGameArtwork } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
 
 const TTL = 10 * 60_000
 const domains = { cards: 'Cards', modules: 'Modules', workshop: 'Workshop', bots: 'Bots' }
@@ -31,7 +32,7 @@ export interface BuildCommandRuntime {
   backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
   prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[]): Promise<BuildStudioSnapshot>
   render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
-  gameBackground?(id: string): Promise<StudioArtworkBytes>
+  gameBackground?(id: string): Promise<StudioGameArtwork>
   reserveDelivery: StudioDelivery['reserve']
 }
 
@@ -72,13 +73,14 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const requestedName = interaction.options.getString?.('name')
       if (requestedName) draft.setTitle(requestedName)
       const artwork:StudioArtworkBytes[]=[]
+      let gameImage:StudioGameArtwork|undefined
       const requestedStyle=interaction.options.getString?.('style'),backgroundId=interaction.options.getString?.('background')
       if(requestedStyle&&!BUILD_STUDIO_BOARD_SURFACES.some(style=>style.value===requestedStyle)){await interaction.editReply('Choose a supported board style.');return}
       if(backgroundId){
         if(!STUDIO_GAME_BACKGROUNDS.some(image=>image.id===backgroundId)||!dependencies.gameBackground){await interaction.editReply('This game background is unavailable.');return}
-        try{artwork.push(await dependencies.gameBackground(backgroundId))}catch{await interaction.editReply('This game background could not be loaded.');return}
+        try{gameImage=await dependencies.gameBackground(backgroundId)}catch{await interaction.editReply('This game background could not be loaded.');return}
       }
-      if(requestedStyle||artwork.length)draft.setLayout({...draft.snapshot().layout,surface:(requestedStyle??'glass') as NonNullable<BuildStudioSnapshot['layout']['surface']>,...((requestedStyle??'glass')==='glass'?{glassOpacity:0.78}:{}),...(artwork[0]?{background:{image:artwork[0].image,fit:'cover',dim:0.6,x:0.5,y:0.5}}:{})})
+      if(requestedStyle||gameImage)draft.setLayout({...draft.snapshot().layout,surface:(requestedStyle??'glass') as NonNullable<BuildStudioSnapshot['layout']['surface']>,...((requestedStyle??'glass')==='glass'?{glassOpacity:BUILD_STUDIO_DEFAULT_GLASS_OPACITY}:{}),...(gameImage?{background:{image:gameImage,fit:'cover',dim:0.6,x:0.5,y:0.5}}:{})})
       const client = interaction.client as ToolsBotClient
       const registry = client.scopedInteractionSessions
       const sessionId = randomUUID()

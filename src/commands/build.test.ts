@@ -202,13 +202,14 @@ describe('/build command', () => {
     const snapshot = render.mock.calls[0][0]
     expect(snapshot.boards?.[0].name).toBeTruthy()
     expect(snapshot.layout.surface).toBe('glass')
-    expect(snapshot.layout.background?.image).toEqual(artwork.image)
+    expect(snapshot.layout.background?.image).toEqual(artwork)
+    expect(render.mock.calls[0][2]).toEqual([])
     await expect(render.mock.results[0].value).resolves.toEqual(expect.any(Array))
     const image = h.edits.at(-1)?.files?.[0].attachment
     expect(Buffer.isBuffer(image)).toBe(true)
     expect((image as Buffer).length).toBeGreaterThan(1000)
     expect((image as Buffer).subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]))
-    const [websiteImage] = await client.render(snapshot, code,[artwork])
+    const [websiteImage] = await client.render(snapshot, code,[])
     expect(image).toEqual(Buffer.from(websiteImage.png))
     h.replaceLatest()
     await h.click(h.componentId('here'))
