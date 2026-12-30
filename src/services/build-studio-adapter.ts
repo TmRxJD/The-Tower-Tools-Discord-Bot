@@ -17,7 +17,7 @@ const channelTypes = new Set([
   ChannelType.PrivateThread, ChannelType.AnnouncementThread,
 ])
 
-export async function buildShareChannel(client: Client, actor: string, destination: string) {
+async function buildShareContext(client: Client, actor: string, destination: string) {
   const [guildId, channelId, extra] = destination.split('/')
   if (!snowflake.test(guildId) || !channelId || !snowflake.test(channelId) || extra !== undefined || !client.user) return null
   const channel = await client.channels.fetch(channelId, { force: true }).catch(() => null)
@@ -43,7 +43,11 @@ export async function buildShareChannel(client: Client, actor: string, destinati
   } else common.push(PermissionFlagsBits.SendMessages)
 
   const allowed = [member, bot].every(participant => channel.permissionsFor(participant)?.has(common))
-  return allowed ? channel as GuildTextBasedChannel : null
+  return allowed ? {channel:channel as GuildTextBasedChannel,member} : null
+}
+
+export async function buildShareChannel(client:Client,actor:string,destination:string){
+  return (await buildShareContext(client,actor,destination))?.channel??null
 }
 
 export function buildStudioDiscordMedia(images: StudioPreparedPublication['images']) {
@@ -94,19 +98,24 @@ export function createBuildDiscordDelivery(input: {
   allowDestination?: (destination: string) => boolean
 }): StudioDelivery {
   const channelFor = (destination: string) => input.allowDestination?.(destination) === false || !isBuildGuildAllowed(destination.split('/')[0], input.allowedGuildId, input.allowedGuildIds)
-    ? null : buildShareChannel(input.client, input.ownerId, destination)
+    ? null : buildShareContext(input.client, input.ownerId, destination)
   return {
     reserve: input.reserve,
     authorize: async (owner, destination) => owner === input.ownerId && !!await channelFor(destination),
     async send({ key, destination, share, images }) {
-      const channel = await channelFor(destination)
-      if (!channel || input.allowDestination?.(destination) === false) throw new Error('Could not send to the destination.')
+      const context = await channelFor(destination)
+      if (!context || input.allowDestination?.(destination) === false) throw new Error('Could not send to the destination.')
+      const {channel,member}=context
       const url = input.functionPreviewUrl ? buildStudioSharePreviewUrl(input.functionPreviewUrl, share.code) : buildStudioSharePageUrl(input.siteBaseUrl, share.code)
       const media = buildStudioDiscordMedia(images)
       const first = media.embeds[0] ?? new EmbedBuilder()
       first.setColor(0x27c4db).setTitle(share.snapshot.boards?.[0]?.name ?? 'Build collage').setURL(url)
         .setDescription('Build code: **' + share.code + '**')
         .setFooter({ text: 'The Tower Run Tracker • Build Studio' })
+      const sharer=member.displayName || member.user?.globalName || member.user?.username
+      const avatar=member.displayAvatarURL?.()
+      if(sharer)first.setAuthor({name:sharer.slice(0,238)+' shared a build'})
+      if(avatar)first.setThumbnail(avatar)
       if (share.snapshot.preset !== 'custom') first.addFields({ name: 'Preset', value: share.snapshot.preset, inline: true })
       await channel.send({
         files: media.files, embeds: media.embeds.length ? media.embeds : [first],

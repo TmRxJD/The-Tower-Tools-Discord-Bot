@@ -1,6 +1,6 @@
-import { BUILD_STUDIO_DEFAULT_GLASS_OPACITY } from '@tmrxjd/platform/tools/build-studio'
+import { BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
-import { escapeMarkdown, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ChatInputCommandInteraction, type ModalSubmitInteraction, type ButtonInteraction } from 'discord.js'
+import { EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ChatInputCommandInteraction, type ModalSubmitInteraction, type ButtonInteraction } from 'discord.js'
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
 import type { CommandModule } from '../core/command-types'
 import type { ToolsBotClient } from '../core/tools-bot-client'
@@ -12,6 +12,23 @@ import { BUILD_STUDIO_BOARD_SURFACES } from '@tmrxjd/platform/tools/build-studio
 import { STUDIO_GAME_BACKGROUNDS } from '@tmrxjd/platform/tools/build-studio/build-studio-background-catalog'
 import type { StudioArtworkBytes,StudioGameArtwork } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
 
+const surfaces = BUILD_STUDIO_BOARD_SURFACES.filter(item => item.value !== 'nebula-glass')
+const shapes = [{value:'landscape',label:'Landscape',ratio:1.52},{value:'square',label:'Square',ratio:1},{value:'portrait',label:'Portrait',ratio:2/3}] as const
+// The width hint comes from canonical measured pins, not an alternate packer.
+const naturalHeight = (layout:BuildStudioSnapshot['layout']) => Math.max(320,...layout.pins.map(pin=>Math.ceil(pin.y+pin.height+64)))
+const shapeWidth = (layout:BuildStudioSnapshot['layout'],ratio:number) => {
+  const width=Math.max(720,Math.min(3200,Math.round(Math.sqrt((layout.canvasWidth??1360)*naturalHeight(layout)*ratio)/16)*16))
+  // Wide landscape widths use the shared poster choices to avoid narrow tracks.
+  return ratio>1.4&&width>1920 ? STUDIO_POSTER_WIDTH_CHOICES.reduce((best,item)=>Math.abs(item.value-width)<Math.abs(best-width)?item.value:best,3200) : width
+}
+const occupancy=(layout:BuildStudioSnapshot['layout'])=>{
+  const extent=Math.max(1,...layout.pins.map(pin=>pin.y+pin.height))
+  return layout.pins.reduce((n,pin)=>n+pin.width*pin.height,0)/((layout.canvasWidth??1360)*extent)
+}
+const shapeError = (layout:BuildStudioSnapshot['layout'], ratio:number) =>
+  Math.abs(Math.log((layout.canvasWidth??1360)/naturalHeight(layout)/ratio))
+const factCount = (snapshot:BuildStudioSnapshot) =>
+  Object.values(snapshot.profile).reduce((n,domain)=>n+(domain?.facts??[]).reduce((m,group)=>m+group.rows.length,0),0)
 const TTL = 10 * 60_000
 const domains = { cards: 'Cards', modules: 'Modules', workshop: 'Workshop', bots: 'Bots' }
 const data = new SlashCommandBuilder().setName('build').setDescription('Create or share a build collage')
@@ -65,11 +82,14 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const artwork: StudioArtworkBytes[] = []
       let initialNote: string | undefined
       let autoPreview = true
-      const selectedPresets: Partial<Record<BuildStudioImportPresetDomain, string>> = {}
+      let shapeExplicit=false
+      let lastSettingsContent:string|undefined
+      let selectedPreset = 'current'
+      let presetChoices: {title:string;values:Partial<Record<BuildStudioImportPresetDomain,string>>}[] = []
 
       if (operation === 'create') {
         const attachment = command.options.getAttachment('export')
-        const scan = (async (): Promise<{ draft: Draft; available: ReturnType<Draft['cards']>; presets: ReturnType<Draft['presetChoices']>; catalog: ReturnType<Awaited<typeof platformPromise>['previewBuildStudioToolExport']>['presets']; surface: BuildStudioSnapshot['layout']['surface'] } | { error: string }> => {
+        const scan = (async (): Promise<{ draft: Draft; available: ReturnType<Draft['cards']>; presets: ReturnType<Draft['presetChoices']>; catalog: ReturnType<Awaited<typeof platformPromise>['previewBuildStudioToolExport']>['presets'] } | { error: string }> => {
           let bytes: Uint8Array | undefined
           try {
             bytes = attachment ? await (dependencies.readUpload ?? readBuildExportAttachment)(attachment) : await dependencies.latest?.(ownerId)
@@ -84,7 +104,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             const imported = platform.previewBuildStudioToolExport(bytes)
             const draft = platform.createStudioDraft({ ...imported, sdkVersion: dependencies.sdkVersion })
             const available = draft.cards()
-            return { draft, available, presets: draft.presetChoices(), catalog: imported.presets, surface: available.some(card=>card.selected) ? draft.snapshot().layout.surface : undefined }
+            return { draft, available, presets: draft.presetChoices(), catalog: imported.presets }
           } catch {
             logger.warn('Build Studio source unavailable: export-parse')
             return { error: 'Choose a valid official tool_export.json.' }
@@ -119,7 +139,6 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           trigger = selected
         }
         const modalId = 'build:' + sessionId + ':create'
-        const modal = new ModalBuilder().setCustomId(modalId).setTitle('Create build collage')
         const presetsByName = new Map<string, { title: string; values: Partial<Record<BuildStudioImportPresetDomain, string>> }>()
         for (const domain of Object.keys(domains) as BuildStudioImportPresetDomain[]) {
           for (const preset of result.presets[domain] ?? []) {
@@ -134,23 +153,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             presetsByName.set(key, entry)
           }
         }
-        const presetChoices = [...presetsByName.values()].slice(0, 24)
-        if (presetChoices.length) modal.addLabelComponents(new LabelBuilder().setLabel('Preset').setStringSelectMenuComponent(
-          new StringSelectMenuBuilder().setCustomId('preset').setMinValues(1).setMaxValues(1)
-            .addOptions({ label: 'Current loadout', value: 'current', default: true }, ...presetChoices.map((item, index) => ({ label: item.title.slice(0, 100), value: String(index) })))))
-        if (available.length > 1) modal.addLabelComponents(new LabelBuilder().setLabel('Sections').setStringSelectMenuComponent(
-          new StringSelectMenuBuilder().setCustomId('sections').setMinValues(1).setMaxValues(available.length)
-            .setOptions(available.map(card => ({ label: card.title.slice(0, 100), value: card.id, default: card.selected })))))
-        const initialName = draft.title()
-        modal.addLabelComponents(new LabelBuilder().setLabel('Build name').setTextInputComponent(
-          new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(48).setValue(initialName)))
-        modal.addLabelComponents(new LabelBuilder().setLabel('Card style').setStringSelectMenuComponent(
-          new StringSelectMenuBuilder().setCustomId('style').setMinValues(1).setMaxValues(1)
-            .setOptions(BUILD_STUDIO_BOARD_SURFACES.map(item => ({ label: item.name, value: item.value, default: item.value === (result.surface ?? 'solid') })))))
-        const backgrounds = STUDIO_GAME_BACKGROUNDS.slice(0, 24)
-        if (dependencies.gameBackground && backgrounds.length) modal.addLabelComponents(new LabelBuilder().setLabel('Background').setDescription('More backgrounds are available in the editor.').setStringSelectMenuComponent(
-          new StringSelectMenuBuilder().setCustomId('background').setMinValues(1).setMaxValues(1)
-            .addOptions({ label: 'No background', value: 'none', default: true }, ...backgrounds.map(item => ({ label: item.label, value: item.id })))))
+        presetChoices = [...presetsByName.values()].slice(0, 24)
+        const modal = settingsModal(modalId)
         registry.register({ sessionId, ownerUserId: ownerId, modalCustomIds: [modalId], ttlMs: TTL })
         let modalAccepted = false
         try {
@@ -166,37 +170,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             await command.editReply({ content: 'Preparing your preview…', components: [] })
           }
           modalAccepted = true
-          if (presetChoices.length) {
-            const value = submit.fields.getStringSelectValues('preset')[0]
-            if (value !== 'current') {
-              const chosen = /^\d{1,2}$/.test(value ?? '') ? presetChoices[Number(value)] : undefined
-              if (!chosen) throw new Error('Invalid preset.')
-              draft.setPresets(chosen.values)
-              Object.assign(selectedPresets, chosen.values)
-            }
-          }
-          const selected = available.length === 1 ? [available[0]!.id] : submit.fields.getStringSelectValues('sections')
-          const allowed = new Set(draft.cards().map(card => card.id))
-          const chosen = selected.filter(id => allowed.has(id))
-          if (chosen.length !== selected.length) initialNote = 'Some selected sections are not available for this preset.'
-          if (!chosen.length) initialNote = 'Choose at least one available section.'
-          draft.setCards(chosen)
-          const name = submit.fields.getTextInputValue('name').trim()
-          if (name && name !== initialName) draft.setTitle(name)
-          const style = submit.fields.getStringSelectValues('style')[0]
-          if (!BUILD_STUDIO_BOARD_SURFACES.some(item => item.value === style)) throw new Error('Invalid style.')
-          if (chosen.length) {
-            const surface = style as NonNullable<BuildStudioSnapshot['layout']['surface']>
-            let layout = { ...draft.snapshot().layout, surface, ...(surface === 'glass' ? { glassOpacity: BUILD_STUDIO_DEFAULT_GLASS_OPACITY } : {}) }
-            if (dependencies.gameBackground && backgrounds.length) {
-              const value = submit.fields.getStringSelectValues('background')[0]
-              if (value !== 'none') {
-                if (!backgrounds.some(item => item.id === value)) throw new Error('Invalid background.')
-                layout = { ...layout, background: { image: await dependencies.gameBackground(value), fit: 'cover', dim: 0.6, x: 0.5, y: 0.5 } }
-              }
-            }
-            draft.setLayout(layout)
-          }
+          applySettings(submit)
         } catch {
           logger.warn('Build Studio create settings could not be applied.')
           if (!modalAccepted) {
@@ -229,11 +203,10 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       }
       const destination = command.guildId + '/' + command.channelId
 
-      type Screen = 'existing' | 'appearance' | 'style' | 'background' | 'cards' | 'contents' | 'options' | 'presets' | 'preset' | 'preview'
-      const state: {
-        screen: Screen; page: number; domain: BuildStudioImportPresetDomain; choices: BuildChoice[]; cardId?: string;
-        preview?: StudioPreview;
-      } = { screen: operation === 'share' ? 'existing' : 'cards', page: 0, domain: 'cards', choices: [] }
+      type Screen = 'existing' | 'preview' | 'retry'
+      const state: { screen: Screen; page: number; choices: BuildChoice[]; preview?: StudioPreview } =
+        { screen: operation === 'share' ? 'existing' : 'retry', page: 0, choices: [] }
+      let backgroundPage=0
       let existingCursor: string | undefined
       let nextExistingCursor: string | null = null
       let canChooseAnother = false
@@ -246,88 +219,76 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       let active = false
       const show = (screen: Screen) => { state.screen = screen; state.page = 0 }
 
+      function settingsModal(modalId:string) {
+        const modal = new ModalBuilder().setCustomId(modalId).setTitle('Build settings')
+        if (presetChoices.length) modal.addLabelComponents(new LabelBuilder().setLabel('Preset').setStringSelectMenuComponent(
+          new StringSelectMenuBuilder().setCustomId('preset').setMinValues(1).setMaxValues(1)
+            .addOptions({label:'Current loadout',value:'current',default:selectedPreset==='current'}, ...presetChoices.map((item,index)=>({label:item.title.slice(0,100),value:String(index),default:selectedPreset===String(index)})))))
+        const cards=draft.cards()
+        if(cards.length>1) modal.addLabelComponents(new LabelBuilder().setLabel('Sections').setStringSelectMenuComponent(
+          new StringSelectMenuBuilder().setCustomId('sections').setMinValues(1).setMaxValues(cards.length)
+            .setOptions(cards.map(card=>({label:card.title.slice(0,100),value:card.id,default:card.selected})))))
+        modal.addLabelComponents(new LabelBuilder().setLabel('Build name').setTextInputComponent(
+          new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(48).setValue(draft.title())))
+        return modal
+      }
+      function applySettings(submit:ModalSubmitInteraction) {
+        initialNote=undefined
+        const available=draft.cards(),initialName=draft.title()
+        if(presetChoices.length){
+          const value=submit.fields.getStringSelectValues('preset')[0]
+          if(value!==selectedPreset){
+            const chosen=value==='current'?undefined:/^\d{1,2}$/.test(value??'')?presetChoices[Number(value)]:undefined
+            if(value!=='current'&&!chosen)throw new Error('Invalid preset.')
+            const next=Object.fromEntries((Object.keys(domains) as BuildStudioImportPresetDomain[]).filter(domain=>draft.presetChoices()[domain]?.length).map(domain=>[domain,chosen?.values[domain]??'current']))
+            draft.setPresets(next)
+            selectedPreset=value!
+          }
+        }
+        const selected=available.length===1?[available[0]!.id]:submit.fields.getStringSelectValues('sections')
+        const allowed=new Set(draft.cards().map(card=>card.id)),chosen=selected.filter(id=>allowed.has(id))
+        if(chosen.length!==selected.length)initialNote='Some selected sections are not available for this preset.'
+        if(!chosen.length)throw new Error('Choose at least one available section.')
+        draft.setCards(chosen)
+        const name=submit.fields.getTextInputValue('name').trim()
+        if(name&&name!==initialName)draft.setTitle(name)
+        const snapshot=draft.snapshot()
+        const content=JSON.stringify(snapshot.profile)
+        if(!shapeExplicit&&content!==lastSettingsContent)draft.setLayout({...snapshot.layout,canvasWidth:studioDefaultPosterWidth(factCount(snapshot))})
+        lastSettingsContent=content
+      }
       function view(note?: string) {
         const buttons: Parameters<typeof buildControls>[1]['buttons'] = []
+        const menus:NonNullable<Parameters<typeof buildControls>[1]['menus']>=[]
         let title: string
         let picker: string | undefined
         let choices: BuildChoice[] = []
-        const presets = state.screen === 'cards' || state.screen === 'presets' || state.screen === 'preset' ? draft.presetChoices() : {}
-        switch (state.screen) {
-          case 'existing':
-            title = 'Your published builds'
-            choices = state.choices
-            picker = 'Choose a build'
-            if (previousExistingCursors.length) buttons.push({ id: 'existing-prev', title: 'Previous' })
-            if (nextExistingCursor) buttons.push({ id: 'existing-next', title: 'Next' })
-
-            break
-          case 'appearance':
-            title = 'Appearance - ' + escapeMarkdown(draft.title())
-            buttons.push({ id: 'rename', title: 'Name' }, { id: 'style', title: 'Card style' }, { id: 'background', title: 'Background' }, { id: 'cards', title: 'Done', primary: true })
-            break
-          case 'style': {
-            title = 'Card style'
-            const surface = draft.snapshot().layout.surface
-            choices = BUILD_STUDIO_BOARD_SURFACES.map(item => ({ id: item.value, title: item.name, selected: surface === item.value }))
-            picker = 'Choose a style'
-            buttons.push({ id: 'appearance', title: 'Back' })
-            break
+        if(state.screen==='existing'){
+          title='Your published builds';choices=state.choices;picker='Choose a build'
+          if(previousExistingCursors.length)buttons.push({id:'existing-prev',title:'Previous'})
+          if(nextExistingCursor)buttons.push({id:'existing-next',title:'Next'})
+        }else if(state.screen==='preview'){
+          title=state.preview?.images.length?'Build preview':'Link preview'
+          if(existingShare&&canChooseAnother)buttons.push({id:'existing',title:'Choose another'})
+          if(!existingShare){
+            const layout=draft.snapshot().layout
+            menus.push({id:'shape',title:'Board shape',choices:shapes.map(item=>({id:item.value,title:item.label,selected:layout.orientation===item.value}))})
+            menus.push({id:'style',title:'Card style',choices:surfaces.map(item=>({id:item.value,title:item.name,selected:(layout.surface??'solid')===item.value}))})
+            if(dependencies!.gameBackground){
+              const image=layout.background?.image,selectedId=image&&'assetId'in image?image.assetId:undefined
+              const backgrounds=STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24)
+              menus.push({id:'background',title:'Background',choices:[{id:'none',title:'No background',selected:!image},...backgrounds.map(item=>({id:item.id,title:item.label,selected:item.id===selectedId}))]})
+              if(backgroundPage>0)buttons.push({id:'background-prev',title:'Previous backgrounds'})
+              if((backgroundPage+1)*24<STUDIO_GAME_BACKGROUNDS.length)buttons.push({id:'background-next',title:'More backgrounds'})
+            }
+            buttons.push({id:'edit',title:'Back to Edit'})
           }
-          case 'background': {
-            title = 'Background'
-            const image = draft.snapshot().layout.background?.image
-            const selectedId = image && 'assetId' in image ? image.assetId : undefined
-            choices = [{ id: 'none', title: 'No background', selected: !image }, ...STUDIO_GAME_BACKGROUNDS.map(item => ({ id: item.id, title: item.label, selected: selectedId === item.id }))]
-            picker = 'Choose a background'
-            buttons.push({ id: 'appearance', title: 'Back' })
-            break
-          }
-          case 'cards':
-            choices = draft.cards()
-            title = 'Build cards · ' + choices.filter(card => card.selected).length + ' selected'
-            picker = 'Choose cards'
-            buttons.push({ id: 'contents', title: 'Card options' }, { id: 'appearance', title: 'Appearance' })
-            if (Object.values(presets).some(items => items && items.length > 1)) buttons.push({ id: 'presets', title: 'Presets' })
-            buttons.push({ id: 'preview', title: 'Preview', primary: true }, { id: 'link', title: 'Preview link only' })
-            break
-          case 'contents':
-            title = 'Card options'
-            picker = 'Choose a card'
-            choices = draft.cards().filter(card=>card.selected)
-            buttons.push({ id:'cards',title:'Build cards' })
-            break
-          case 'options':
-            choices = draft.cardOptions(state.cardId!).filter(option => option.available)
-              .map(option => ({ id: option.id, title: option.label, selected: option.selected }))
-            title = draft.cards().find(card => card.id === state.cardId)?.title ?? 'Card options'
-            picker = 'Choose what to show'
-            buttons.push({ id: 'contents', title: 'Other card' }, { id: 'preview', title: 'Preview', primary: true }, { id: 'cards', title: 'Build cards' })
-            break
-          case 'presets':
-            title = 'Build presets'
-            picker = 'Choose equipment'
-            choices = (Object.keys(domains) as BuildStudioImportPresetDomain[])
-              .filter(key => (presets[key]?.length ?? 0) > 1).map(id => ({ id, title: domains[id] }))
-            buttons.push({ id: 'cards', title: 'Build cards' })
-            break
-          case 'preset':
-            title = domains[state.domain] + ' preset'
-            picker = 'Choose preset'
-            choices = (presets[state.domain] ?? []).map(item => ({
-              ...item, selected: item.id === (selectedPresets[state.domain] ?? 'current'),
-            }))
-            buttons.push({ id: 'cards', title: 'Build cards' })
-            break
-          case 'preview':
-            title = state.preview?.images.length ? 'Build preview' : 'Link preview'
-            if (existingShare && canChooseAnother) buttons.push({ id: 'existing', title: 'Choose another' })
-            if (!existingShare) buttons.push({ id: 'edit', title: 'Back to Edit' })
-            buttons.push({ id: 'share', title: 'Share', success: true })
-            break
+          buttons.push({id:'share',title:'Share',success:true})
+        }else{
+          title='Build preview'
+          buttons.push({id:'edit',title:'Back to Edit'},{id:'preview',title:'Retry preview',primary:true},{id:'link',title:'Preview link only'})
         }
-        controls = buildControls('build:' + sessionId + ':' + ++revision, {
-          choices, picker, page: state.page, multiple: state.screen === 'cards' || state.screen === 'options', buttons,
-        })
+        controls=buildControls('build:'+sessionId+':'+ ++revision,{choices,picker,page:state.page,buttons,menus})
         const preview = state.screen === 'preview' ? state.preview : undefined
         const media = preview ? buildStudioDiscordMedia(preview.images) : undefined
         const replaceFiles = shownPreviewId !== preview?.previewId
@@ -342,9 +303,9 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         return { content: title + (note ? '\n' + note : ''), components: controls.rows, embeds: [], ...(replaceFiles ? { attachments: [], files: [] } : {}), allowedMentions: { parse: [] } }
       }
 
-      async function preparePreview(withImages: boolean) {
-        const snapshot = draft.snapshot(), title = draft.title()
-        const fingerprint = JSON.stringify({ snapshot, title, withImages })
+      async function preparePreview(withImages: boolean, fitShape=false) {
+        let snapshot = draft.snapshot(); const title = draft.title()
+        let fingerprint = JSON.stringify({ snapshot, title, withImages })
         if (state.preview && previewFingerprint === fingerprint && publication.phase === 'ready') {
           show('preview')
           return
@@ -353,10 +314,29 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           await publication.edit(ownerId)
           state.preview = undefined
           previewFingerprint = undefined
+          show('retry')
         }
         includeImages = withImages
         const started = Date.now()
-        const measured = await dependencies!.prepare(snapshot,artwork)
+        let measured = await dependencies!.prepare(snapshot,artwork)
+        // Dense defaults and explicit shape changes get at most one additional
+        // canonical pack. Choose the closer natural frame, never pad a giant band.
+        if(fitShape&&(shapeExplicit||factCount(snapshot)>500)){
+          const ratio=shapes.find(shape=>shape.value===snapshot.layout.orientation)!.ratio
+          const density=occupancy(measured.layout),previousWidth=snapshot.layout.canvasWidth??1360
+          const width=density<.94?studioDefaultPosterWidth(factCount(snapshot)):shapeWidth(measured.layout,ratio)
+          if((density<.94||shapeError(measured.layout,ratio)>.12)&&Math.abs(width-previousWidth)/previousWidth>.08){
+            const {canvasHeight:_height,...layout}=snapshot.layout
+            const alternative=await dependencies!.prepare({...snapshot,layout:{...layout,canvasWidth:width,pins:[]}},artwork).catch(()=>undefined)
+            if(alternative&&((occupancy(alternative.layout)>density+.05&&density<.94)
+              ||(occupancy(alternative.layout)>=density-.05&&shapeError(alternative.layout,ratio)<shapeError(measured.layout,ratio)))){
+              measured=alternative
+              draft.setLayout({...layout,canvasWidth:width,pins:[]})
+              snapshot=draft.snapshot()
+              fingerprint=JSON.stringify({snapshot,title,withImages})
+            }
+          }
+        }
         const frozen = platform.freezeStudioDraftTitle(measured, title)
         state.preview = await publication.preview(ownerId, frozen)
         previewFingerprint = fingerprint
@@ -367,7 +347,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         try { await loadExisting(); if (!state.choices.length) initialNote = 'No active published builds.' }
         catch { initialNote = 'Could not open your published builds. Try again.' }
       } else if (autoPreview && draft.cards().some(card => card.selected)) {
-        try { await preparePreview(true) } catch { logger.warn('Build Studio preview unavailable.'); initialNote = 'Could not prepare the preview. Try a smaller collage or preview the link only.' }
+        try { await preparePreview(true,true) } catch { logger.warn('Build Studio preview unavailable.'); initialNote = 'Could not prepare the preview. Try a smaller collage or preview the link only.' }
       }
       await interaction.editReply(view(initialNote))
       const message = await interaction.fetchReply()
@@ -402,53 +382,40 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         show('preview')
       }
 
-      async function pick(values: string[]) {
-        const items = values.map(value => /^(?:0|[1-9]\d?)$/.test(value) ? controls.pageChoices[Number(value)] : undefined)
-          .filter((item): item is BuildChoice => item !== undefined)
-        if (items.length !== values.length || new Set(items).size !== items.length) return
-        if (state.screen === 'options' && state.cardId) {
-          const currentPageIds = new Set(controls.pageChoices.map(item => item.id))
-          const offPage = draft.cardOptions(state.cardId)
-            .filter(option => option.available && option.selected && !currentPageIds.has(option.id))
-          draft.setCardOptions(state.cardId, [...offPage, ...items].map(item => item.id))
-          return
-        }
-        if (state.screen === 'cards') {
-          const offPage = draft.cards().filter(card => card.selected && !controls.pageChoices.some(item => card.id === item.id))
-          draft.setCards([...offPage, ...items].map(choice => choice.id))
-          return
-        }
-        const choice = items[0]
-        if (!choice || items.length !== 1) return
-        if (state.screen === 'existing') {
-          await openExisting(choice.id)
-        } else if (state.screen === 'style') {
-          const surface = choice.id as NonNullable<BuildStudioSnapshot['layout']['surface']>
-          draft.setLayout({ ...draft.snapshot().layout, surface, ...(surface === 'glass' ? { glassOpacity: BUILD_STUDIO_DEFAULT_GLASS_OPACITY } : {}) })
-          show('appearance')
-        } else if (state.screen === 'background') {
-          const { background: _previous, ...layout } = draft.snapshot().layout
-          if (choice.id === 'none') draft.setLayout(layout)
-          else {
-            if (!dependencies!.gameBackground) throw new Error('Background unavailable.')
-            const image = await dependencies!.gameBackground(choice.id)
-            draft.setLayout({ ...layout, background: { image, fit: 'cover', dim: 0.6, x: 0.5, y: 0.5 } })
-          }
-          show('appearance')
-        } else if (state.screen === 'contents') {
-          state.cardId = choice.id
-          show('options')
-        } else if (state.screen === 'presets') {
-          state.domain = choice.id as BuildStudioImportPresetDomain
-          show('preset')
-        } else if (state.screen === 'preset') {
-          draft.setPresets({ [state.domain]: choice.id })
-          selectedPresets[state.domain] = choice.id
-          show('cards')
-
-        }
+      async function pick(values:string[]){
+        const item=values.length===1&&/^(?:0|[1-9]\d?)$/.test(values[0]??'')?controls.pageChoices[Number(values[0])]:undefined
+        if(item&&state.screen==='existing')await openExisting(item.id)
       }
-
+      async function changeAppearance(action:string,value:string){
+        const snapshot=draft.snapshot(),layout=snapshot.layout
+        if(action==='shape'){
+          const shape=shapes.find(item=>item.value===value)
+          if(!shape)throw new Error('Invalid shape.')
+          shapeExplicit=true
+          if(layout.orientation===shape.value)return
+          const {canvasHeight:_height,...rest}=layout
+          const width=state.preview?shapeWidth(state.preview.snapshot.layout,shape.ratio):layout.canvasWidth??1360
+          draft.setLayout({...rest,orientation:shape.value,canvasWidth:width,pins:[]})
+        }else if(action==='style'){
+          const surface=surfaces.find(item=>item.value===value)?.value
+          if(!surface)throw new Error('Invalid style.')
+          if((layout.surface??'solid')===surface)return
+          const {glassOpacity:_opacity,...rest}=layout
+          draft.setLayout({...rest,surface,...(surface==='glass'?{glassOpacity:BUILD_STUDIO_DEFAULT_GLASS_OPACITY}:{})})
+        }else if(action==='background'){
+          const {background:_previous,...rest}=layout
+          if(value==='none'&&!layout.background)return
+          if(value==='none')draft.setLayout(rest)
+          else{
+            if(!dependencies!.gameBackground||!STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24).some(item=>item.id===value))throw new Error('Invalid background.')
+            const previous=layout.background?.image
+            if(previous&&'assetId'in previous&&previous.assetId===value)return
+            const image=await dependencies!.gameBackground(value)
+            draft.setLayout({...rest,background:{image,fit:'cover',dim:0.6,x:0.5,y:0.5}})
+          }
+        }
+        await preparePreview(true,action==='shape')
+      }
       collector.on('collect', async component => {
         if (closed || !controls.ids.includes(component.customId) || !registry.owns(component)) return
         if (active) {
@@ -457,18 +424,19 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         }
         active = true
         let note: string | undefined
+        const action = component.customId.split(':').pop()
         try {
-          const action = component.customId.split(':').pop()
-          if (action === 'rename' && component.isButton()) {
-            const modalId = 'build:' + sessionId + ':modal:' + revision
+          if(action==='edit'&&component.isButton()&&!existingShare){
+            const modalId='build:'+sessionId+':modal:'+revision
             register(modalId)
-            const modal = new ModalBuilder().setCustomId(modalId).setTitle('Build name')
-            modal.addLabelComponents(new LabelBuilder().setLabel('Build name').setTextInputComponent(new TextInputBuilder().setCustomId('name').setStyle(TextInputStyle.Short).setRequired(true).setMinLength(1).setMaxLength(48).setValue(draft.title())))
-            await component.showModal(modal)
-            const submitted = await component.awaitModalSubmit({ time: 120_000, filter: item => item.customId === modalId && item.user.id === ownerId && item.guildId === interaction.guildId && item.channelId === interaction.channelId && registry.owns(item) }).catch(() => undefined)
-            if (!submitted || !submitted.isFromMessage() || closed) return
+            await component.showModal(settingsModal(modalId))
+            const submitted=await component.awaitModalSubmit({time:120_000,filter:item=>item.customId===modalId&&item.user.id===ownerId&&item.guildId===interaction.guildId&&item.channelId===interaction.channelId&&registry.owns(item)}).catch(()=>undefined)
+            if(!submitted||!submitted.isFromMessage()||closed)return
             await submitted.deferUpdate()
-            draft.setTitle(submitted.fields.getTextInputValue('name'))
+            await interaction.editReply({content:'Updating preview.',components:[]})
+            applySettings(submitted)
+            await preparePreview(true,true)
+            note=initialNote
             return
           }
           await component.deferUpdate()
@@ -476,24 +444,16 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             : action === 'preview' || action === 'link' ? 'Preparing your preview…'
             : action === 'existing' || action === 'existing-next' || action === 'existing-prev' ? 'Loading your saved builds…'
             : action === 'pick' && state.screen === 'existing' ? 'Loading build preview…'
-            : action === 'pick' && state.screen === 'background' ? 'Loading background…'
+            : action === 'background' ? 'Loading background…'
             : 'Updating…'
           await interaction.editReply({ content: loading, components: [] })
           if (action === 'existing') { previousExistingCursors.length = 0; await loadExisting(); if (!state.choices.length) note = 'No active published builds.' }
           if (action === 'existing-next' && nextExistingCursor) { previousExistingCursors.push(existingCursor); await loadExisting(nextExistingCursor) }
           if (action === 'existing-prev' && previousExistingCursors.length) await loadExisting(previousExistingCursors.pop())
-          if (action === 'appearance') show('appearance')
-          if (action === 'style') show('style')
-          if (action === 'background') show('background')
-          if (action === 'prev') state.page--
-          if (action === 'next') state.page++
-          if (action === 'cards') show('cards')
-          if (action === 'contents') show('contents')
-          if (action === 'presets') show('presets')
-          if (action === 'pick' && component.isStringSelectMenu()) {
-            await pick(component.values)
-          }
-          if (action === 'edit') show('cards')
+          if(action==='background-prev'&&backgroundPage>0)backgroundPage--
+          if(action==='background-next'&&(backgroundPage+1)*24<STUDIO_GAME_BACKGROUNDS.length)backgroundPage++
+          if(action==='pick'&&component.isStringSelectMenu())await pick(component.values)
+          if(!existingShare&&component.isStringSelectMenu()&&action&&['shape','style','background'].includes(action)&&component.values.length===1)await changeAppearance(action,component.values[0]!)
           if (action === 'preview' || action === 'link') {
             if (!draft.cards().some(card => card.selected)) note = 'Choose at least one card.'
             else {
@@ -524,7 +484,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             })
           }
         } catch {
-          if (publication.phase === 'failed' || (existingShare && shareStage === 'discord-send')) {
+          if (action==='share'&&(publication.phase === 'failed' || (existingShare && shareStage === 'discord-send'))) {
             logger.warn('Build Studio share failed at ' + shareStage + '.')
             const wasBeforeDiscord = shareStage !== 'discord-send'
             // Discard only this newly reserved private draft; never discard existing published builds, or when Discord send may have happened.
@@ -533,8 +493,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             const explanation = wasBeforeDiscord ? 'Build could not be published. Nothing was posted.' : 'Could not confirm the channel post. Check this channel before trying again.'
             await interaction.editReply({ content: explanation, components: [] }).catch(() => {})
           } else if (state.screen === 'existing') note = 'Could not open your published builds. Try again.'
-          else if (existingShare || publication.phase === 'ready') { logger.warn('Build Studio share unavailable at ' + shareStage + '.'); note = 'Could not share in this channel. Check permissions.' }
-          else if (state.screen === 'appearance' || state.screen === 'style' || state.screen === 'background') note = 'Could not update the appearance.'
+          else if (action==='share' && (existingShare || publication.phase === 'ready')) { logger.warn('Build Studio share unavailable at ' + shareStage + '.'); note = 'Could not share in this channel. Check permissions.' }
+          else if (shareStage==='idle') note = 'Could not update the preview. Try again.'
           else note = 'Could not prepare the build. Try a smaller collage or preview the link only.'
         } finally {
           if (!closed) {

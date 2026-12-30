@@ -10,6 +10,7 @@ export function buildControls(prefix: string, options: {
   picker?: string
   page?: number
   multiple?: boolean
+  menus?: { id: string; title: string; choices: BuildChoice[] }[]
   buttons: { id: string; title: string; primary?: boolean; success?: boolean }[]
 }) {
   const rows: Row[] = []
@@ -31,6 +32,15 @@ export function buildControls(prefix: string, options: {
           value: String(i),
           default: choice.selected ?? false,
         }))),
+    ))
+  }
+  for (const menu of options.menus ?? []) {
+    if (!menu.choices.length) continue
+    const id = prefix + ':' + menu.id
+    ids.push(id)
+    rows.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(
+      new StringSelectMenuBuilder().setCustomId(id).setPlaceholder(menu.title).setMinValues(1).setMaxValues(1)
+        .setOptions(menu.choices.map(choice => ({ label: choice.title.slice(0,100), value: choice.id, default: choice.selected ?? false }))),
     ))
   }
   const buttons = [...options.buttons]
