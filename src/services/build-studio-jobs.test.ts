@@ -5,7 +5,7 @@ import { getLabResearchCatalog } from 'thetowersdk/data'
 import { buildStudioCommandSchema, createStudioDraft, previewBuildStudioToolExport, type StudioDiscordJob } from '@tmrxjd/platform/tools/build-studio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createBuildStudioFunction } from './build-studio-function'
-import { createBuildStudioJobHandler, startBuildStudioJobPoller } from './build-studio-jobs'
+import { createBuildStudioJobHandler, createStudioDevQueueGate, startBuildStudioJobPoller } from './build-studio-jobs'
 import { installBuildStudioRuntime } from './build-studio-runtime'
 
 const owner = 'fixture-owner', discordUserId = '100000000000000001', applicationId = '100000000000000002'
@@ -49,7 +49,7 @@ function harness(allowedGuildIds?: string[], functionPreviewUrl?: string) {
   const backend = createBuildStudioFunction(config, transport)
   const guild = {
     id: guildId, name: 'Dev', available: true,
-    members: { fetch: vi.fn(async ({ user }: { user: string }) => ({ id: user, isCommunicationDisabled: () => false })) },
+    members: { fetch: vi.fn(async ({ user }: { user: string }) => ({ id: user, displayName:'Queue Discord actor',displayAvatarURL:()=> 'https://cdn.discordapp.com/avatars/100000000000000001/queue.png',isCommunicationDisabled: () => false })) },
     channels: { fetch: vi.fn(), fetchActiveThreads: vi.fn() },
   }
   const permissions = new PermissionsBitField([
@@ -149,6 +149,47 @@ describe('outbound Build Studio delivery', () => {
     expect(await h.handle({ ...h.job, request: { action: 'send', code, guildId: blocked, channelId } })).toEqual({status:'error',error:'permissions'})
     expect(h.send).not.toHaveBeenCalled()
     expect(await h.handle(h.job)).toEqual({status:'sent'})
+  })
+
+  it('isolates all three website acceptance jobs to one actual owner, actor, app, channel and deadline',async()=>{
+    const h=harness(),clock=Date.now()
+    let now=clock
+    const gate=createStudioDevQueueGate({ownerId:owner,actorId:discordUserId,applicationId,guildId,channelId,startedAt:clock-1000,
+      deadline:clock+60_000,now:()=>now,ready:()=>true,reserve:h.reserve})
+    const canonical=createBuildStudioJobHandler({...config,allowedGuildId:guildId,client:h.client,backend:h.backend,
+      reserve:gate.reserve,ready:gate.ready,allowDestination:gate.allowDestination,now:()=>now})
+    const handle=gate.wrap(canonical)
+    for(const job of [{...h.job,ownerId:'other-owner'},{...h.job,discordUserId:applicationId},{...h.job,applicationId:discordUserId},{...h.job,createdAt:new Date(clock-2000).toISOString()}]){
+      expect(gate.accept(job)).toBe(false)
+      expect(await handle(job)).toEqual({status:'error',error:'unavailable'})
+    }
+    expect(h.transport).not.toHaveBeenCalled()
+    expect(await handle({...h.job,request:{action:'guilds',code}})).toEqual({status:'choices',choices:[{id:guildId,title:'Dev'}]})
+    expect(await handle({...h.job,request:{action:'channels',guildId,code}})).toEqual({status:'choices',choices:[{id:channelId,title:'#eligible'}]})
+    expect(await handle({...h.job,request:{action:'send',code,guildId,channelId:threadId}})).toEqual({status:'error',error:'permissions'})
+    expect(await handle(h.job)).toEqual({status:'sent'})
+    expect(await handle({...h.job,id:randomUUID()})).toEqual({status:'error',error:'permissions'})
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.reserve).toHaveBeenCalledOnce()
+    const payload=h.send.mock.calls[0][0] as {embeds:{toJSON:()=>{author:{name:string},thumbnail:{url:string}}}[]}
+    expect(payload.embeds[0].toJSON().author.name).toBe('Queue Discord actor shared a build')
+    expect(payload.embeds[0].toJSON().thumbnail.url).toBe('https://cdn.discordapp.com/avatars/100000000000000001/queue.png')
+    now=clock+60_000
+    expect(gate.ready()).toBe(false)
+    expect(gate.allowDestination(guildId+'/'+channelId)).toBe(false)
+    expect(await handle(h.job)).toEqual({status:'error',error:'unavailable'})
+    expect(h.send).toHaveBeenCalledOnce()
+  })
+  it('does not acknowledge or read unrelated queued jobs in isolated acceptance mode',async()=>{
+    vi.useFakeTimers()
+    const h=harness()
+    const handle=vi.fn(async()=>({status:'sent'} as const))
+    const stop=startBuildStudioJobPoller({backend:h.backend,applicationId,handle,ready:()=>true,accept:()=>false,onError:vi.fn(),intervalMs:100})
+    await vi.advanceTimersByTimeAsync(0)
+    stop()
+    expect(handle).not.toHaveBeenCalled()
+    expect(h.transport).toHaveBeenCalledTimes(1)
+    expect(h.transport.mock.calls[0][1]?.body).toBe(JSON.stringify({action:'bot-jobs',applicationId}))
   })
 
   it('polls serially only while ready and stops scheduling on shutdown', async () => {

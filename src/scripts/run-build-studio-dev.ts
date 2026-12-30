@@ -8,6 +8,8 @@ import { ToolsBotClient } from '../core/tools-bot-client'
 import { buildCommand,configureBuildCommand } from '../commands/build'
 import { installBuildStudioRuntime } from '../services/build-studio-runtime'
 import { readBuildStudioRuntimeConfig } from '../services/build-studio-runtime-config'
+import { createBuildShareReservation } from '../services/build-studio-adapter'
+import { createBuildStudioJobHandler, createStudioDevQueueGate, startBuildStudioJobPoller } from '../services/build-studio-jobs'
 import { createBuildStudioFunction } from '../services/build-studio-function'
 import { registerBuildGuildCommands } from './register-build-guild-command'
 const appId='1442568481227673666', guildId='1442569793948352574', channelId='1469298903508717628'
@@ -25,6 +27,7 @@ async function run(){
   const backend=createBuildStudioFunction(config);assert.equal(await backend.owner(actor!),owner,'The approved disposable test owner is not linked to the approved Discord identity.')
   const client=new ToolsBotClient({intents:[GatewayIntentBits.Guilds]},app)
   let activated=false;const stop=installBuildStudioRuntime({client,config,pollJobs:false,onReady: runtime=>{configureBuildCommand({...runtime,allowDeliveryDestination:channel=>channel===destination&&active(),reserveDelivery:(key,channel)=>{if(channel!==destination||!active())throw new Error('Dev acceptance is restricted to #dev-announcements and the approved test window.');return runtime.reserveDelivery(key,channel)}});activated=true},onError:()=>{console.error('Dev Build Studio runtime unavailable.')}})
+  let stopQueue:(()=>void)|undefined
   let timer:NodeJS.Timeout|undefined,finish!:()=>void
   const done=new Promise<void>(resolve=>{finish=resolve});const shutdown=()=>finish();process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown)
   try{
@@ -39,8 +42,18 @@ async function run(){
     assert.ok(active()&&activated&&client.application?.id===appId&&client.guilds.cache.get(guildId)?.available)
     const channel=await client.channels.fetch(channelId);assert.ok(channel&&!channel.isDMBased()&&channel.guildId===guildId&&channel.isSendable())
     assert.ok(active());const rest=new REST({version:'10'}).setToken(app.discord.token);await registerBuildGuildCommands(rest,appId,[guildId],buildCommand.data)
+    if(process.env.BUILD_STUDIO_DEV_TEST_WEBSITE_SHARE==='1'){
+      const gate=createStudioDevQueueGate({ownerId:owner!,actorId:actor!,applicationId:appId,guildId,channelId,startedAt:Date.now(),deadline:until,
+        ready:()=>active()&&client.isReady()&&client.application?.id===appId&&client.guilds.cache.get(guildId)?.available===true,
+        reserve:createBuildShareReservation(config.deliveryDirectory)})
+      const handler=createBuildStudioJobHandler({client,backend,applicationId:appId,allowedGuildId:guildId,siteBaseUrl:config.siteBaseUrl,
+        reserve:gate.reserve,ready:gate.ready,allowDestination:gate.allowDestination})
+      stopQueue=startBuildStudioJobPoller({backend,applicationId:appId,handle:gate.wrap(handler),ready:gate.ready,accept:gate.accept,
+        onError:()=>console.warn('Isolated Dev website share queue unavailable.')})
+      console.log('READY: isolated website share queue, one approved linked tester and destination only.')
+    }
     console.log('READY: exact pushed Dev /build, private Dev guild and #dev-announcements only; bounded acceptance window until the approved deadline.')
     timer=setTimeout(finish,Math.max(0,until-Date.now()));await done
-  }finally{if(timer)clearTimeout(timer);stop();await client.destroy();process.off('SIGINT',shutdown);process.off('SIGTERM',shutdown);console.log('Stopped isolated Dev acceptance; no production services affected.')}
+  }finally{if(timer)clearTimeout(timer);stopQueue?.();stop();await client.destroy();process.off('SIGINT',shutdown);process.off('SIGTERM',shutdown);console.log('Stopped isolated Dev acceptance; no production services affected.')}
 }
 void run().catch(()=>{console.error('Isolated Dev acceptance failed a preflight or runtime guard. No production fallback.');process.exitCode=1})

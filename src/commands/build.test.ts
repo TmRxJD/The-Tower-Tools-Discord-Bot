@@ -280,6 +280,52 @@ describe('/build command', () => {
     expect(h.componentId('share')).toBeDefined()
     expect(h.edits.at(-1)?.components?.length).toBeLessThanOrEqual(5)
   })
+  it('fences stale visual actions while rendering and shares exactly the latest displayed preview',async()=>{
+    const {STUDIO_GAME_BACKGROUND_ASSETS}=await import('@tmrxjd/platform/tools/build-studio/build-studio-background-catalog')
+    const asset=STUDIO_GAME_BACKGROUND_ASSETS.find(item=>item.id==='arcade')!
+    const artwork={id:asset.sha256,assetId:asset.id,width:asset.width,height:asset.height}
+    const images=[png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),png]
+    let release!:()=>void
+    let started!:()=>void
+    const entered=new Promise<void>(resolve=>{started=resolve})
+    const gate=new Promise<void>(resolve=>{release=resolve})
+    let count=0
+    const render=vi.fn(async()=>{
+      const index=count++
+      if(index===1){started();await gate}
+      return [{boardId:'main',png:images[index]!}]
+    })
+    const h=await harness(false,{render,gameBackground:async()=>artwork},{name:'Different Tower profile'},false)
+    const shape=h.componentId('shape'),background=h.componentId('background'),share=h.componentId('share')
+    const update=h.click(shape,{values:['square']})
+    await entered
+    // These belong to the previous preview while the shape render is pending.
+    await h.click(background,{values:['arcade'],force:true})
+    await h.click(share,{force:true})
+    expect(render).toHaveBeenCalledTimes(2)
+    expect(h.send).not.toHaveBeenCalled()
+    release()
+    await update
+    expect(h.snapshot().layout.orientation).toBe('square')
+    const oldShare=h.componentId('share')
+    await h.click(h.componentId('background'),{values:['arcade']})
+    expect(h.snapshot().layout.background?.image).toEqual(artwork)
+    const displayed=h.edits.at(-1)?.files?.[0].attachment
+    expect(displayed).toEqual(images[2])
+    await h.click(oldShare,{force:true})
+    expect(h.send).not.toHaveBeenCalled()
+    await h.click(h.componentId('share'))
+    expect(render).toHaveBeenCalledTimes(3)
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(Buffer.from(h.finalize.mock.calls[0][1]!)).toEqual(displayed)
+    const result=await h.finalize.mock.results[0].value
+    expect(result.snapshot.layout.orientation).toBe('square')
+    expect(result.snapshot.layout.background?.image).toEqual(artwork)
+    expect(result.snapshot.boards?.[0].name).toBe('Different Tower profile')
+    expect(h.payload().files?.[0].attachment).toEqual(displayed)
+    expect(h.payload().embeds?.[0].toJSON().author?.name).toBe('Fixture guild name shared a build')
+    expect(h.payload().embeds?.[0].toJSON().thumbnail?.url).toBe('https://cdn.discordapp.com/avatars/100000000000000001/fixture.png')
+  })
   it('lists and shares only owner-scoped pre-existing frozen publications without reserving new codes or rendering', async () => {
     const p = await import('@tmrxjd/platform/tools/build-studio')
     const snapshot = p.createStudioDraft({...p.previewBuildStudioToolExport(exportWithModulePair()),sdkVersion:'0.14.4'}).snapshot()

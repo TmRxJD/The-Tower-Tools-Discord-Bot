@@ -18,6 +18,7 @@ export function createBuildStudioJobHandler(input: {
   reserve: StudioDelivery['reserve']
   now?: () => number
   ready?: () => boolean
+  allowDestination?: (destination:string)=>boolean
 }) {
   const now = input.now ?? Date.now
   if (!input.allowedGuildId && !input.allowedGuildIds?.length) throw new Error('Missing Build Studio guild allowlist.')
@@ -49,7 +50,7 @@ export function createBuildStudioJobHandler(input: {
     const destination = request.guildId + '/' + request.channelId
     const delivery = createBuildDiscordDelivery({
       client: input.client, ownerId: job.discordUserId, siteBaseUrl: input.siteBaseUrl, functionPreviewUrl: input.functionPreviewUrl,
-      allowedGuildId: input.allowedGuildId, allowedGuildIds: input.allowedGuildIds, reserve: input.reserve,
+      allowedGuildId: input.allowedGuildId, allowedGuildIds: input.allowedGuildIds, reserve: input.reserve, allowDestination: input.allowDestination,
     })
     if (!await delivery.authorize(job.discordUserId, destination)) return { status: 'error', error: 'permissions' }
     // Reuse the confirmed-publication state machine. This publication already exists,
@@ -68,6 +69,43 @@ export function createBuildStudioJobHandler(input: {
   }
 }
 
+/**
+ * Guest acceptance only: one linked tester, one application/destination,
+ * one send reservation, one absolute deadline. Never acknowledge unrelated jobs.
+ */
+export function createStudioDevQueueGate(input:{
+  ownerId:string;actorId:string;applicationId:string;guildId:string;channelId:string
+  startedAt:number;deadline:number;ready:()=>boolean;reserve:StudioDelivery['reserve'];now?:()=>number
+}){
+  const now=input.now??Date.now,destination=input.guildId+'/'+input.channelId
+  let attempted=false
+  const ready=()=>now()<input.deadline&&input.ready()
+  const accept=(job:StudioDiscordJob)=>ready()&&job.ownerId===input.ownerId&&job.discordUserId===input.actorId
+    &&job.applicationId===input.applicationId&&Date.parse(job.createdAt)>=input.startedAt&&Date.parse(job.createdAt)<input.deadline
+  const allowDestination=(value:string)=>ready()&&value===destination
+  const reserve:StudioDelivery['reserve']=async(key,value)=>{
+    if(attempted||!allowDestination(value))return false
+    attempted=true
+    return input.reserve(key,value)
+  }
+  function wrap(handle:ReturnType<typeof createBuildStudioJobHandler>){
+    return async(job:StudioDiscordJob):Promise<StudioDiscordResult>=>{
+      if(!accept(job))return {status:'error',error:'unavailable'}
+      if(Date.parse(job.expiresAt)<=now())return {status:'error',error:'expired'}
+      const request=job.request
+      if(request.action!=='guilds'&&request.guildId!==input.guildId)return {status:'error',error:'permissions'}
+      if(request.action==='send'&&(request.channelId!==input.channelId||attempted))return {status:'error',error:'permissions'}
+      const result=await handle({...job,expiresAt:new Date(Math.min(Date.parse(job.expiresAt),input.deadline)).toISOString()})
+      if(result.status==='choices'){
+        const id=request.action==='guilds'?input.guildId:input.channelId
+        return {status:'choices',choices:result.choices.filter(choice=>choice.id===id)}
+      }
+      return result
+    }
+  }
+  return{ready,accept,allowDestination,reserve,wrap}
+}
+
 export function startBuildStudioJobPoller(input: {
   backend: BuildStudioFunction
   applicationId: string
@@ -75,6 +113,7 @@ export function startBuildStudioJobPoller(input: {
   ready: () => boolean
   onError: () => void
   intervalMs?: number
+  accept?: (job:StudioDiscordJob)=>boolean
 }) {
   let stopped = false
   let timer: NodeJS.Timeout | undefined
@@ -86,7 +125,9 @@ export function startBuildStudioJobPoller(input: {
       const jobs = studioDiscordJobsResponseSchema.parse(await input.backend.command({ action: 'bot-jobs', applicationId: input.applicationId })).jobs
       for (const job of jobs) {
         if (stopped || !input.ready()) break
+        if(input.accept&&!input.accept(job))continue
         const result = await input.handle(job).catch((): StudioDiscordResult => ({ status: 'error', error: 'unavailable' }))
+        if(input.accept&&(stopped||!input.ready()||!input.accept(job)))break
         await input.backend.command({ action: 'bot-job-result', id: job.id, result: studioDiscordResultSchema.parse(result) })
       }
       failures = 0
