@@ -88,8 +88,59 @@ describe('registration state', () => {
 });
 
  describe('commandOptionsMatch', () => {
+  it('accepts actual provider omission of the top-level options list for an optionless command', () => {
+    expect(commandOptionsMatch([], undefined)).toBe(true);
+    expect(commandOptionsMatch(undefined, [])).toBe(true);
+    expect(commandOptionsMatch([], [{name:'export',type:11}])).toBe(false);
+    expect(commandOptionsMatch([{name:'export',type:11}], undefined)).toBe(false);
+    expect(commandOptionsMatch([], {})).toBe(false);
+    expect(commandOptionsMatch([], null)).toBe(false);
+    expect(commandOptionsMatch(undefined, null)).toBe(false);
+  });
   it('accepts Discord omission of empty options and object key reordering', () => {
     expect(commandOptionsMatch([{ name: 'export', type: 1, options: [] }], [{ type: 1, name: 'export' }])).toBe(true);
+  });
+  it('accepts provider defaults for direct create/share subcommands without losing nested option semantics', () => {
+    const expected = [
+      { type:1, name:'create', description:'Create a build collage', options:[{type:11,name:'export',description:'tool_export.json (omit to use your latest export)',required:false}] },
+      { type:1, name:'share', description:'Share one of your saved build collages', options:[] },
+    ]
+    const provider = [
+      {type:1,name:'create',name_localizations:null,description:'Create a build collage',description_localizations:null,options:[{type:11,name:'export',description:'tool_export.json (omit to use your latest export)',name_localizations:null,description_localizations:null}]},
+      {type:1,name:'share',name_localizations:null,description:'Share one of your saved build collages',description_localizations:null},
+    ]
+    expect(commandOptionsMatch(expected, provider)).toBe(true)
+    expect(commandOptionsMatch(expected, [{...provider[0], options:[]},provider[1]])).toBe(false)
+    expect(commandOptionsMatch(expected, [provider[0],{...provider[1],options:[{type:3,name:'unexpected'}]}])).toBe(false)
+  })
+  it('accepts the actual Discord readback form for the four Build Studio options', () => {
+    const expected = [
+      { type: 11, name: 'export', description: 'Official tool_export.json', required: false },
+      { type: 3, name: 'name', description: 'Build name', required: false, min_length: 1, max_length: 48 },
+      { type: 3, name: 'style', description: 'Board cards', required: false, choices: [
+        { name: 'Solid', value: 'solid' }, { name: 'Glass', value: 'glass' }, { name: 'Nebula glass', value: 'nebula-glass' },
+      ] },
+      { type: 3, name: 'background', description: 'Game background artwork', required: false, autocomplete: true },
+    ];
+    const actual = [
+      { type: 11, name: 'export', name_localizations: null, description: 'Official tool_export.json', description_localizations: null },
+      { type: 3, name: 'name', name_localizations: null, description: 'Build name', description_localizations: null, min_length: 1, max_length: 48 },
+      { type: 3, name: 'style', name_localizations: null, description: 'Board cards', description_localizations: null, choices: [
+        { name: 'Solid', name_localizations: null, value: 'solid' }, { name: 'Glass', name_localizations: null, value: 'glass' }, { name: 'Nebula glass', name_localizations: null, value: 'nebula-glass' },
+      ] },
+      { type: 3, name: 'background', name_localizations: null, description: 'Game background artwork', description_localizations: null, autocomplete: true },
+    ];
+    expect(commandOptionsMatch(expected, actual)).toBe(true);
+    expect(commandOptionsMatch(actual, expected)).toBe(true);
+    expect(commandOptionsMatch(expected, actual.map((option, i) => i === 0 ? { ...option, required: true } : option))).toBe(false);
+    expect(commandOptionsMatch(expected, actual.map((option, i) => i === 1 ? { ...option, max_length: 49 } : option))).toBe(false);
+    expect(commandOptionsMatch(expected, actual.map((option, i) => i === 3 ? { ...option, autocomplete: false } : option))).toBe(false);
+    expect(commandOptionsMatch(expected, actual.map((option, i) => i === 2 ? { ...option, choices: [{ name: 'Glass', value: 'glass' }] } : option))).toBe(false);
+    expect(commandOptionsMatch(expected, [...actual].reverse())).toBe(false);
+    expect(commandOptionsMatch(expected, actual.map((option, i) => i === 0 ? { ...option, name_localizations: { fr: 'exporter' } } : option))).toBe(false);
+    expect(commandOptionsMatch(expected, actual.map((option, i) => i === 1 ? { ...option, description_localizations: {} } : option))).toBe(true);
+    expect(commandOptionsMatch([{ name: 'name', name_localizations: { fr: 'nom' } }], [{ name: 'name', name_localizations: { fr: 'nom' } }])).toBe(true);
+    expect(commandOptionsMatch([{ name: 'name', name_localizations: { fr: 'nom' } }], [{ name: 'name', name_localizations: { fr: 'autre' } }])).toBe(false);
   });
   it('rejects missing, reordered or changed subcommands and options', () => {
     const options = [{ name: 'all', type: 1 }, { name: 'export', type: 1 }];

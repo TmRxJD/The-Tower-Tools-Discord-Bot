@@ -1,3 +1,12 @@
+## Unreleased - Build Studio
+
+- Add an exact-runner, exact-Dev-identity guest execution option for the approved short acceptance window, without creating a service account or using a project key.
+
+- Prepare an explicitly isolated Dev Function transport using a verified normal service session and existing bot bearer, with owner-checked PNG delivery. No project execution API key is used.
+
+- Add a private /build editor and explicit destination confirmation using the shared Build Studio preview and publication contract.
+- Wire the isolated Dev bot to the shared renderer, linked Bridge backups, and permission-checked website delivery.
+
 ## 2026-12-24 - Acronym definitions
 
 - Recognize the combined “Thunder Bot or Tactical Barrage” entry once under TB while preserving the original record.

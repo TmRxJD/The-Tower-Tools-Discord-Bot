@@ -89,6 +89,51 @@ jobs:
           console.error(`No env file found. Expected one of: ${expected.join(', ')}`)
           process.exit(1)
 
+      - name: Test Build Studio production staging policy
+        if: vars.BUILD_STUDIO_PROD_ENABLED == '1'
+        shell: pwsh
+        run: ./scripts/stage-build-studio-prod-env.test.ps1
+
+      - name: Stage approved Build Studio production configuration
+        if: vars.BUILD_STUDIO_PROD_ENABLED == '1'
+        shell: pwsh
+        env:
+          BUILD_STUDIO_PROD_ENABLED: ${{ vars.BUILD_STUDIO_PROD_ENABLED }}
+          BUILD_STUDIO_PROD_SDK_ONLY: ${{ vars.BUILD_STUDIO_PROD_SDK_ONLY }}
+          BUILD_STUDIO_PROD_FUNCTION_ID: ${{ vars.BUILD_STUDIO_PROD_FUNCTION_ID }}
+          BUILD_STUDIO_PROD_APPWRITE_ENDPOINT: ${{ vars.BUILD_STUDIO_PROD_APPWRITE_ENDPOINT }}
+          BUILD_STUDIO_PROD_PUBLIC_STORAGE_ENDPOINT: ${{ vars.BUILD_STUDIO_PROD_PUBLIC_STORAGE_ENDPOINT }}
+          BUILD_STUDIO_PRODUCTION_APPWRITE_PROJECT_ID: ${{ vars.BUILD_STUDIO_PRODUCTION_APPWRITE_PROJECT_ID }}
+          BUILD_STUDIO_PROD_DISCORD_APPLICATION_ID: ${{ vars.BUILD_STUDIO_PROD_DISCORD_APPLICATION_ID }}
+          BUILD_STUDIO_PROD_DISCORD_GUILD_IDS: ${{ vars.BUILD_STUDIO_PROD_DISCORD_GUILD_IDS }}
+          BUILD_STUDIO_DEV_DISCORD_APPLICATION_ID: ${{ vars.BUILD_STUDIO_DEV_DISCORD_APPLICATION_ID }}
+          BUILD_STUDIO_DEV_DISCORD_GUILD_ID: ${{ vars.BUILD_STUDIO_DEV_DISCORD_GUILD_ID }}
+          BUILD_STUDIO_SITE_URL: ${{ vars.BUILD_STUDIO_SITE_URL }}
+          BUILD_STUDIO_ASSET_REVISION: ${{ vars.BUILD_STUDIO_ASSET_REVISION }}
+          BUILD_STUDIO_FUNCTION_TOKEN: ${{ secrets.BUILD_STUDIO_FUNCTION_TOKEN }}
+        run: ./scripts/stage-build-studio-prod-env.ps1
+
+      - name: Validate authorized Build Studio asset revision
+        if: vars.BUILD_STUDIO_PROD_ENABLED == '1'
+        shell: node {0}
+        env:
+          BUILD_STUDIO_ASSET_REVISION: ${{ vars.BUILD_STUDIO_ASSET_REVISION }}
+        run: |
+          if (!/^[a-f0-9]{40}$/.test(process.env.BUILD_STUDIO_ASSET_REVISION || '')) {
+            throw new Error('An exact approved website revision is required for Build Studio assets.')
+          }
+
+      - name: Install canonical renderer browser
+        if: vars.BUILD_STUDIO_PROD_ENABLED == '1'
+        run: pnpm exec playwright install chromium
+
+      - name: Verify and prepare canonical Build Studio renderer
+        env:
+          BUILD_STUDIO_EXPECT_PROD_ENABLED: ${{ vars.BUILD_STUDIO_PROD_ENABLED }}
+          BUILD_STUDIO_ASSET_ROOT: ${{ vars.BUILD_STUDIO_ASSET_ROOT }}
+          BUILD_STUDIO_ASSET_REVISION: ${{ vars.BUILD_STUDIO_ASSET_REVISION }}
+        run: node scripts/prepare-build-studio-renderer.mjs
+
       # A broken build must never reach the running bot; these run before anything is restarted.
       - name: Type-check
         run: pnpm run type-check

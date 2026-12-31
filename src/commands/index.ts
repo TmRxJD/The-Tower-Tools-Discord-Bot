@@ -13,6 +13,7 @@ import { earningsCommand } from './earnings';
 import { meowCommand } from './meow';
 import { toolsCommand } from './tools';
 import { chartCommand } from './chart';
+import { buildCommand } from './build';
 import { cphCommand } from './cph';
 import { moduleCommand } from './module';
 import { labCommand } from './lab';
@@ -46,6 +47,7 @@ export const commandModules: CommandModule[] = [
   meowCommand,
   toolsCommand,
   chartCommand,
+  buildCommand,
   cphCommand,
   moduleCommand,
   labCommand,

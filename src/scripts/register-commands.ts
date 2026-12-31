@@ -3,6 +3,8 @@ import { Client, GatewayIntentBits, REST, Routes } from 'discord.js';
 import { getAppConfig, loadConfig } from '../config';
 import { validateBotBootstrapConfig } from '../core/bootstrap-contract';
 import { logger } from '../core/logger';
+import { readBuildStudioRuntimeConfig } from '../services/build-studio-runtime-config';
+import { registerBuildGuildCommands } from './register-build-guild-command';
 import {
   hashCommandPayload,
   commandOptionsMatch,
@@ -73,10 +75,21 @@ async function registerCommands() {
   const { commandModules } = await import('../commands');
   const appConfig = getAppConfig();
   const runtime = validateBotBootstrapConfig(appConfig);
+  const studio = readBuildStudioRuntimeConfig(appConfig, process.env);
+  if (studio && options.guildId && !studio.guildIds.includes(options.guildId)) throw new Error('Build Studio guild is outside the approved allowlist.');
 
   const rest = new REST({ version: '10' }).setToken(runtime.loginToken);
-  const body = commandModules.map(command => command.data);
+  const body = commandModules.filter(command => studio || command.data.name !== 'build').map(command => command.data);
   const isProd = runtime.deploymentMode === 'prod';
+
+  if (studio && (!options.commandName || options.commandName === 'build')) {
+    const desired = body.find(command => command.name === 'build');
+    if (!desired) throw new Error('Build Studio command is unavailable.');
+    const guildIds = options.guildId ? [options.guildId] : studio.guildIds;
+    await registerBuildGuildCommands(rest, runtime.clientId, guildIds, desired);
+    console.log('Build Studio guild registration verified; unrelated commands and globals preserved.');
+    return;
+  }
 
   // Targeted production updates preserve every unrelated global and guild registration.
   if (options.commandName) {

@@ -68,16 +68,27 @@ export async function writeRegistrationState(path: string, hash: string, command
   await writeFile(path, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
 }
 
-/** Discord omits empty subcommand options arrays when returning a registered schema. */
+/** Discord may omit explicit optional defaults and return null localization maps. */
 export function commandOptionsMatch(expected: unknown, actual: unknown): boolean {
   function normalize(value: unknown): unknown {
     if (Array.isArray(value)) return value.map(normalize);
     if (value !== null && typeof value === 'object') {
       return Object.fromEntries(Object.entries(value as Record<string, unknown>)
-        .filter(([key, entry]) => !(key === 'options' && Array.isArray(entry) && entry.length === 0))
+        .filter(([key, entry]) => {
+          if (key === 'options' && Array.isArray(entry) && entry.length === 0) return false;
+          if (key === 'required' && entry === false) return false;
+          if (key === 'name_localizations' || key === 'description_localizations') {
+            if (entry === null || (entry !== null && typeof entry === 'object' && !Array.isArray(entry) && Object.keys(entry).length === 0)) return false;
+          }
+          return true;
+        })
         .map(([key, entry]) => [key, normalize(entry)]));
     }
     return value;
   }
+  // A slash command with no parameters serializes as [] in discord.js;
+  // Discord's own readback can omit the top-level options field entirely.
+  const emptyOptions = (value: unknown) => value === undefined || (Array.isArray(value) && value.length === 0);
+  if (emptyOptions(expected) || emptyOptions(actual)) return emptyOptions(expected) && emptyOptions(actual);
   return hashCommandPayload([normalize(expected)], 'options') === hashCommandPayload([normalize(actual)], 'options');
 }

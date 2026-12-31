@@ -2,6 +2,7 @@ import { EmbedBuilder } from 'discord.js'
 import { getBotConfig } from '../config/bot-config'
 
 const COMMAND_ROUTE_MAP: Record<string, string> = {
+  build: '/builds',
   bots: '/calculators/bots',
   chart: '/tools/chart',
   cph: '/tools?dialog=cph-calculator',
