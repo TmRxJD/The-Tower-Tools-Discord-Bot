@@ -3,7 +3,7 @@ import{readFileSync,realpathSync}from'node:fs'
 import{createHash}from'node:crypto'
 import{resolve,relative,isAbsolute}from'node:path'
 import{createRequire}from'node:module'
-const expected='sha512-kzVS4N0S47pnqYT/IwyB0WVfNXEHNHWL9i0nXnbDVmk+whg3jDejmhREwFOHclAc008oz/b99VnKIaG2IWUboA=='
+const expected='sha512-SBy1zlCReaWXR0IGagB8R3vBUFdijZuGpeamf1I5iGLjgm8pSxu1uOJIRFWlX1S6CnmVQaQZX5WmrcfdU4WNBA=='
 const manifest=JSON.parse(readFileSync('package.json','utf8'))
 assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.17')
 assert.equal(manifest.dependencies.thetowersdk,'0.14.4')
@@ -20,8 +20,8 @@ if(process.argv.includes('--installed')){
  assert.equal(JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version,'0.2.17')
  const pins={
   '@tmrxjd/platform/tools/build-studio':'02a5fff8098959b15f0afaa67e86bd32afdac0925e20a3d0fdda040e65c9fb81',
-  '@tmrxjd/platform/build-studio/browser':'11f83c3bdbb456c3c62514040364b678a6d0cae03798a52ce08e907ec56b3dbd',
-  '@tmrxjd/platform/build-studio/browser/style.css':'9e9b762d895d10c2ca2d5199a20b18c52a9a1c6c67604c50ae9b13045bbf3348',
+  '@tmrxjd/platform/build-studio/browser':'18f44207570ca3d4f94fff7bfeffe4c8b2a27953c0eb36e2e5ba9aeda17c76f8',
+  '@tmrxjd/platform/build-studio/browser/style.css':'1c55e9f10cec75eaaa8de1dc610286a8abf5a62920041ecdf8b3f03e4462fa58',
   '@tmrxjd/platform/build-studio/renderer':'af9fe59dde295a7ce643376689acba3db250234644557d8a79526853c1c26fcd',
  }
  for(const[name,hash]of Object.entries(pins)){
@@ -36,7 +36,7 @@ if(process.argv.includes('--installed')){
   'dist/tools/build-studio/build-studio-draft.js':'869093f904fe9094a645e7e2af876cf6ea8d1a414350802cb55791a4002e51d4',
   'dist/tools/build-studio/build-studio-reference.js':'4c3685d2a464e81e148aea9b32a324a86591dd37c6a70633b5992869f414739c',
   'dist/tools/build-studio/build-studio-service.js':'f33e3a5eb05c1d23ead3596f84b493a58f8479da10f14e16a53883001b13a633',
-  'dist/tools/build-studio/build-studio-comparison.js':'6518228beda6f4ada386b8acddc9fdd4baf492ae9c1657f30f5eb435ef7e5542',
+  'dist/tools/build-studio/build-studio-comparison.js':'0393fa77969ff3e44a2b77f8586c681e2d41d11e1c6cf1adbbe2b736b31e26fc',
   'dist/tools/tools-catalog.js':'2cf2b19615a3e8852ebe77064969bf16484b0cba013eadbcd148d7e61bb7843a',
  }))assert.equal(createHash('sha256').update(readFileSync(resolve(root,name))).digest('hex'),hash)
  const{buildStudioComparisonPoster,createStudioDraft,createStudioDraftFromSnapshot,studioSetAppearance,buildStudioBotPreviewResponseSchema,BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES,normalizeBuildStudioCode,buildStudioCodesEqual}=require('@tmrxjd/platform/tools/build-studio')
