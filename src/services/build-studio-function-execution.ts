@@ -82,6 +82,9 @@ export function createStudioDevExecutionTransport(config: StudioDevExecutionConf
       if (!parsed.action.startsWith('bot-')) throw new Error('The Dev service session is restricted to bot operations.')
       return invoke(JSON.stringify(parsed), '/', ExecutionMethod.POST,parsed.action==='bot-preview'?BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES:BUILD_STUDIO_MAX_RESPONSE_BYTES)
     },
+    publicShare(code: string) {
+      return invoke('', '/s/' + buildStudioCodeSchema.parse(code), ExecutionMethod.GET)
+    },
     imageUrl(code: string) {
       return invoke('', '/s/' + buildStudioCodeSchema.parse(code) + '/image-url', ExecutionMethod.GET)
     },

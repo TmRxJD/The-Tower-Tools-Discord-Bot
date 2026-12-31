@@ -5,10 +5,10 @@ import path from 'node:path'
 import { Events,GatewayIntentBits,MessageFlags,REST } from 'discord.js'
 import { loadConfig,getAppConfig } from '../config'
 import { ToolsBotClient } from '../core/tools-bot-client'
-import { buildCommand,configureBuildCommand } from '../commands/build'
+import { buildCommand,configureBuildCommand,handleBuildPublicButton } from '../commands/build'
 import { installBuildStudioRuntime } from '../services/build-studio-runtime'
 import { readBuildStudioRuntimeConfig } from '../services/build-studio-runtime-config'
-import { createBuildShareReservation } from '../services/build-studio-adapter'
+import { BUILD_PUBLIC_ACTION_PREFIX,createBuildShareReservation } from '../services/build-studio-adapter'
 import { createBuildStudioJobHandler, createStudioDevQueueGate, startBuildStudioJobPoller } from '../services/build-studio-jobs'
 import { createBuildStudioFunction } from '../services/build-studio-function'
 import { registerBuildGuildCommands } from './register-build-guild-command'
@@ -32,6 +32,10 @@ async function run(){
   const done=new Promise<void>(resolve=>{finish=resolve});const shutdown=()=>finish();process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown)
   try{
     client.on(Events.InteractionCreate,async interaction=>{
+      if(interaction.isButton()&&interaction.customId.startsWith(BUILD_PUBLIC_ACTION_PREFIX)&&interaction.user.id===actor&&interaction.guildId===guildId&&interaction.channelId===channelId&&active()){
+        try{await handleBuildPublicButton(interaction)}catch{if(!interaction.replied&&!interaction.deferred)await interaction.reply({content:'Build collages are unavailable here.',flags:MessageFlags.Ephemeral}).catch(()=>{})}
+        return
+      }
       if(!interaction.isChatInputCommand()||interaction.commandName!=='build'||interaction.user.id!==actor)return
       if(interaction.guildId!==guildId||interaction.channelId!==channelId||!active()){console.warn('Dev /build ignored: approved guild, channel or deadline mismatch.');return}
       console.log('Dev /build received from approved actor and channel.')

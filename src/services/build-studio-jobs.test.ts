@@ -174,6 +174,7 @@ describe('outbound Build Studio delivery', () => {
     const payload=h.send.mock.calls[0][0] as {embeds:{toJSON:()=>{author:{name:string},thumbnail:{url:string}}}[]}
     expect(payload.embeds[0].toJSON().author.name).toBe('Queue Discord actor shared a build')
     expect(payload.embeds[0].toJSON().thumbnail.url).toBe('https://cdn.discordapp.com/avatars/100000000000000001/queue.png')
+    expect((h.send.mock.calls[0][0] as {components:{toJSON:()=>{components:{label:string}[]}}[]}).components[0].toJSON().components.map(x=>x.label)).toEqual(['Compare','Create Build','Go to Website'])
     now=clock+60_000
     expect(gate.ready()).toBe(false)
     expect(gate.allowDestination(guildId+'/'+channelId)).toBe(false)

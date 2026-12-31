@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import { mkdir, open } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  AttachmentBuilder, ChannelType, EmbedBuilder, PermissionFlagsBits,
+  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, PermissionFlagsBits,
   type Client, type GuildTextBasedChannel,
 } from 'discord.js'
 import {
-  buildStudioSharePageUrl, buildStudioSharePreviewUrl,
+  buildStudioCodeSchema, normalizeBuildStudioCode, buildStudioSharePageUrl, buildStudioSharePreviewUrl,
   type StudioDelivery,
   type StudioPreparedPublication,
 } from '@tmrxjd/platform/tools/build-studio'
@@ -50,6 +50,20 @@ export async function buildShareChannel(client:Client,actor:string,destination:s
   return (await buildShareContext(client,actor,destination))?.channel??null
 }
 
+export const BUILD_PUBLIC_ACTION_PREFIX='build-public:'
+export function parseBuildPublicAction(customId:string):{action:'create'}|{action:'compare';code:string}|undefined{
+  if(customId===BUILD_PUBLIC_ACTION_PREFIX+'create')return{action:'create'}
+  const match=/^build-public:compare:(.+)$/.exec(customId),parsed=buildStudioCodeSchema.safeParse(match?.[1])
+  return parsed.success?{action:'compare',code:normalizeBuildStudioCode(parsed.data)}:undefined
+}
+export function buildStudioPublicActions(siteBaseUrl:string,code:string){
+  const normalized=normalizeBuildStudioCode(buildStudioCodeSchema.parse(code))
+  return new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(BUILD_PUBLIC_ACTION_PREFIX+'compare:'+normalized).setLabel('Compare').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(BUILD_PUBLIC_ACTION_PREFIX+'create').setLabel('Create Build').setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder().setURL(buildStudioSharePageUrl(siteBaseUrl,normalized)).setLabel('Go to Website').setStyle(ButtonStyle.Link),
+  )
+}
 export function buildStudioDiscordMedia(images: StudioPreparedPublication['images']) {
   if (images.length > 10) throw new Error('Select ten boards or fewer.')
   const files = images.map((image, index) => new AttachmentBuilder(Buffer.from(image.png), { name: 'build-' + (index + 1) + '.png' }))
@@ -111,14 +125,14 @@ export function createBuildDiscordDelivery(input: {
       const first = media.embeds[0] ?? new EmbedBuilder()
       first.setColor(0x27c4db).setTitle(share.snapshot.boards?.[0]?.name ?? 'Build collage').setURL(url)
         .setDescription('Build code: **' + share.code + '**')
-        .setFooter({ text: 'The Tower Run Tracker • Build Studio' })
+        .setFooter({ text: 'Made with The Tower Run Tracker Build Studio\nUse /build to create a collage.' })
       const sharer=member.displayName || member.user?.globalName || member.user?.username
       const avatar=member.displayAvatarURL?.()
       if(sharer)first.setAuthor({name:sharer.slice(0,238)+' shared a build'})
       if(avatar)first.setThumbnail(avatar)
       if (share.snapshot.preset !== 'custom') first.addFields({ name: 'Preset', value: share.snapshot.preset, inline: true })
       await channel.send({
-        files: media.files, embeds: media.embeds.length ? media.embeds : [first],
+        files: media.files, embeds: media.embeds.length ? media.embeds : [first], components:[buildStudioPublicActions(input.siteBaseUrl,share.code)],
         content: url,
         allowedMentions: { parse: [] },
         nonce: digest(key).slice(0, 25),

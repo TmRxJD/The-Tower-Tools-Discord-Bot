@@ -3,11 +3,11 @@ import{readFileSync,realpathSync}from'node:fs'
 import{createHash}from'node:crypto'
 import{resolve,relative,isAbsolute}from'node:path'
 import{createRequire}from'node:module'
-const expected='sha512-EKTqF/K6Ig2tfnUllTPIrRdUVCnbkMUGqBKWbP5iiCrLG30rK5x4g5WGt9X9JCA0tNNpqwKzPJEZcNhbEGajeg=='
+const expected='sha512-yLTiZBK+70fPmUXsZMWOMvrDnruvz8tCLyOoPfSnOQuDfHYZpR60j9rdQORVP9ze17ZFMCdVDyE4se2JmVg0dQ=='
 const manifest=JSON.parse(readFileSync('package.json','utf8'))
-assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.15')
+assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.16')
 assert.equal(manifest.dependencies.thetowersdk,'0.14.4')
-const response=await fetch('https://registry.npmjs.org/@tmrxjd%2fplatform/0.2.15',{signal:AbortSignal.timeout(15000)})
+const response=await fetch('https://registry.npmjs.org/@tmrxjd%2fplatform/0.2.16',{signal:AbortSignal.timeout(15000)})
 assert.equal(response.status,200)
 const metadata=await response.json()
 assert.equal(metadata.dist.integrity,expected)
@@ -17,11 +17,11 @@ if(process.argv.includes('--installed')){
  const nodeModules=realpathSync(resolve('node_modules'))
  const within=(parent,child)=>{const path=relative(parent,child);return Boolean(path)&&!path.startsWith('..')&&!isAbsolute(path)}
  assert(within(nodeModules,root),'Platform must resolve within this runner node_modules')
- assert.equal(JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version,'0.2.15')
+ assert.equal(JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version,'0.2.16')
  const pins={
   '@tmrxjd/platform/tools/build-studio':'02a5fff8098959b15f0afaa67e86bd32afdac0925e20a3d0fdda040e65c9fb81',
-  '@tmrxjd/platform/build-studio/browser':'48976b5c21263be19fd6c29934163429dbe81a3076245649cd3e1276e7176b0a',
-  '@tmrxjd/platform/build-studio/browser/style.css':'ad6d1180e7312ccdfda8f2f73a4a352eb16ef6cd36b69f3e4936ee4c17f8301f',
+  '@tmrxjd/platform/build-studio/browser':'7a2a75db404b05e1e7fc4053393a077fdd658de84b35bdd441a7041c2b53c6f3',
+  '@tmrxjd/platform/build-studio/browser/style.css':'3da9a4a867b151cb483c6f5154109e1ddf9e62daf962ef450c53cfa5da1ce87d',
   '@tmrxjd/platform/build-studio/renderer':'bfbf3b2d75d5477fd9f81aafce41a489c0430fb04cf5dda174428b0e692f7b97',
  }
  for(const[name,hash]of Object.entries(pins)){
@@ -46,4 +46,4 @@ if(process.argv.includes('--installed')){
  assert.equal(normalizeBuildStudioCode('aBc123'),'ABC123')
  assert.equal(buildStudioCodesEqual('abc123','ABC123'),true)
 }
-console.log('Exact approved Platform 0.2.15 registry/artifact contract verified; no bot login or deployment.')
+console.log('Exact approved Platform 0.2.16 registry/artifact contract verified; no bot login or deployment.')

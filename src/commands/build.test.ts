@@ -1,15 +1,15 @@
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ChannelType, PermissionFlagsBits, PermissionsBitField, type ChatInputCommandInteraction, type MessageComponentInteraction } from 'discord.js'
+import { ChannelType, PermissionFlagsBits, PermissionsBitField, type ButtonInteraction, type ChatInputCommandInteraction, type MessageComponentInteraction } from 'discord.js'
 import { getLabResearchCatalog } from 'thetowersdk/data'
 import { describe, expect, it, vi } from 'vitest'
 import type { BuildStudioSnapshot } from '@tmrxjd/platform/tools/build-studio'
 import { ScopedInteractionSessionRegistry } from '../core/scoped-interaction-session-registry'
-import { createBuildShareReservation } from '../services/build-studio-adapter'
+import { createBuildShareReservation, parseBuildPublicAction, buildStudioPublicActions } from '../services/build-studio-adapter'
 import { loadCanonicalClient } from '../services/build-studio-runtime'
 import { buildControls } from './build-controls'
-import { createBuildCommand, type BuildCommandRuntime } from './build'
+import { createBuildCommand, handleBuildPublicButton, type BuildCommandRuntime } from './build'
 
 const owner = '100000000000000001'
 const botId = '100000000000000002'
@@ -42,7 +42,7 @@ function exportWithModulePair() {
   }))
 }
 
-async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>, options: Record<string,string> = {}, start = true, operation: 'create'|'share' = 'create') {
+async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime>, options: Record<string,string> = {}, start = true, operation: 'create'|'share' = 'create', publicAction?:string) {
   const registry = new ScopedInteractionSessionRegistry()
   let update: (interaction: MessageComponentInteraction) => Promise<void> = async () => {}
   let end = (_collected: unknown, _reason: string) => {}
@@ -58,7 +58,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     id: 'private-message',
     createMessageComponentCollector(options: { filter: typeof filter }) { filter = options.filter; return collector },
     async awaitMessageComponent(options: { filter: (item: unknown) => boolean }) {
-      const id = getComponent('customize')?.custom_id
+      const id = getComponent('customize')?.custom_id??getComponent('upload')?.custom_id
       const item = makeComponent(id!)
       if (!options.filter(item)) throw new Error('Invalid test customize')
       return item
@@ -96,8 +96,8 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     channels: { fetch: vi.fn(async (id: string) => id === channelId ? channel : id === otherChannelId ? otherChannel : null) },
     guilds: { cache: new Map([[guildId, guild], [otherGuildId, other]]) },
   }
-  type Payload = { content: string; files?: { attachment: Buffer }[]; embeds?: { toJSON(): { image?: { url: string };author?:{name:string};thumbnail?:{url:string} } }[];
-    components?: { toJSON(): { components: { custom_id: string; label?:string; options?: { label: string; value: string; default?: boolean }[] }[] } }[] }
+  type Payload = { content: string; files?: { attachment: Buffer }[]; embeds?: { toJSON(): { image?: { url: string };author?:{name:string};thumbnail?:{url:string};title?:string;description?:string;footer?:{text:string} } }[];
+    components?: { toJSON(): { components: { custom_id: string; label?:string; url?:string; options?: { label: string; value: string; default?: boolean }[] }[] } }[] }
   const edits: Payload[] = []
   const deferReply = vi.fn(async () => {})
   const editReply = vi.fn(async (payload: Payload | string) => { edits.push(typeof payload === 'string' ? {content:payload} : payload) })
@@ -111,13 +111,14 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   function modalData(){return (showModal.mock.calls.at(-1)?.[0] as TestModal).toJSON()}
   async function awaitModalSubmit({filter}:{filter:(item:unknown)=>boolean},fromMessage:boolean){
     const modal=modalData()
-    if(!initialModal&&renameValue===undefined)throw Error('Test modal canceled')
+    const isUpload=modal.title==='Import build'
+    if(!initialModal&&renameValue===undefined&&!isUpload)throw Error('Test modal canceled')
     const field=modal.components.find(x=>x.component.custom_id==='name')?.component
     const preset=modal.components.find(x=>x.component.custom_id==='preset')?.component
     const name=initialModal?options.name??field?.value:renameValue
     const selection=(initialModal?options.preset:editPreset)??preset?.options?.find(x=>x.default)?.value??'current'
-    initialModal=false
-    const submitted={customId:modal.custom_id,user:{id:modalActor},guildId,channelId,client,isModalSubmit:()=>true,isButton:()=>false,isStringSelectMenu:()=>false,isUserSelectMenu:()=>false,isRoleSelectMenu:()=>false,isChannelSelectMenu:()=>false,isMentionableSelectMenu:()=>false,isFromMessage:()=>fromMessage,message:{id:message.id},deferUpdate:vi.fn(async()=>{}),reply,editReply,fetchReply:async()=>message,fields:{getTextInputValue:()=>name,getStringSelectValues:()=>[selection]}}
+    if(isUpload)initialModal=true;else initialModal=false
+    const submitted={customId:modal.custom_id,user:{id:modalActor,username:'Fixture username',globalName:'Fixture global name'},member:{nickname:'Fixture nickname'},guildId,channelId,client,isModalSubmit:()=>true,isButton:()=>false,isStringSelectMenu:()=>false,isUserSelectMenu:()=>false,isRoleSelectMenu:()=>false,isChannelSelectMenu:()=>false,isMentionableSelectMenu:()=>false,isFromMessage:()=>fromMessage,message:{id:message.id},deferUpdate:vi.fn(async()=>{}),reply,editReply,fetchReply:async()=>message,fields:{getTextInputValue:()=>name,getStringSelectValues:()=>[selection],getUploadedFiles:()=>{const file={name:'tool_export.json',size:123};return{size:1,first:()=>file}}}}
     if(!filter(submitted))throw Error('Modal scope failure')
     return submitted
   }
@@ -146,14 +147,15 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   }
   const module = await import('@tmrxjd/platform/tools/build-studio')
   expect(module.previewBuildStudioToolExport(latest).profile.labs).toBeDefined()
-  await createBuildCommand(() => dependencies).execute(interaction as unknown as ChatInputCommandInteraction)
+  if(publicAction)await handleBuildPublicButton({...interaction,customId:publicAction,message:{id:'public-message',author:{id:options.publicAuthor??botId}}} as unknown as ButtonInteraction,()=>dependencies)
+  else await createBuildCommand(() => dependencies).execute(interaction as unknown as ChatInputCommandInteraction)
   function getComponent(action: string) {
     return edits.at(-1)?.components?.flatMap(row => row.toJSON().components).find(component => component.custom_id.endsWith(':' + action))
   }
   function makeComponent(id: string, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
     const select = Boolean(input?.values)
     return {
-      user: { id: input?.actor ?? owner }, message: { id: input?.message ?? message.id },
+      user: {id:input?.actor??owner,username:'Fixture username',globalName:'Fixture global name'},member:{nickname:'Fixture nickname'},client,reply,editReply,fetchReply:async()=>message,message:{id:input?.message??message.id,author:{id:botId}},
       customId: id, values: input?.values, isButton: () => !select, isStringSelectMenu: () => select,
       isModalSubmit: () => false, deferUpdate: vi.fn(async () => {}), update: editReply, showModal,
       guildId,channelId,awaitModalSubmit:(opts:{filter:(item:unknown)=>boolean})=>awaitModalSubmit(opts,true),
@@ -181,6 +183,74 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
 }
 
 describe('/build command', () => {
+  it('builds restart-safe public actions with normalized codes and the resolved website link',()=>{
+    const row=buildStudioPublicActions('https://fixture.example','aBc123').toJSON()
+    expect(row.components.map(x=>'label'in x?x.label:undefined)).toEqual(['Compare','Create Build','Go to Website'])
+    expect(parseBuildPublicAction('build-public:compare:abc123')).toEqual({action:'compare',code:'ABC123'})
+    expect(parseBuildPublicAction('build-public:create')).toEqual({action:'create'})
+    expect(parseBuildPublicAction('build-public:compare:../../bad')).toBeUndefined()
+    expect(row.components[2]).toMatchObject({url:'https://fixture.example/builds?code=ABC123'})
+  })
+  it('compares one current public build against the invoking viewer’s owned saved build privately',async()=>{
+    const p=await import('@tmrxjd/platform/tools/build-studio')
+    const imported=p.previewBuildStudioToolExport(exportWithDamage(12))
+    const draft=p.createStudioDraft({...imported,sdkVersion:'0.14.4'})
+    const snap=draft.snapshot(),measured={...snap,layout:{...snap.layout,pins:snap.layout.order.map((tileId,index)=>({tileId,x:0,y:index*114,width:1000,height:100}))}}
+    const frozen=p.freezeStudioDraftTitle(measured,'Shared source')
+    const source={code:'PUB123',snapshot:frozen,pngAvailable:true,publishedAt:'2026-12-29T01:00:00Z',expiresAt:'2099-01-29T01:00:00Z'}
+    const owned={...source,code:'OWN123',snapshot:p.freezeStudioDraftTitle(measured,'Your saved build')}
+    const readPublicWithCover=vi.fn(async()=>({share:source,png}))
+    const readPublishedWithCover=vi.fn(async()=>({share:owned,png}))
+    const listPublished=vi.fn(async()=>({shares:[p.toBuildStudioShareSummary(owned)],nextCursor:null}))
+    const h=await harness(false,{readPublicWithCover,readPublishedWithCover,listPublished,readPublished:vi.fn(async()=>owned)},{},false,'share','build-public:compare:pub123')
+    await vi.waitFor(()=>expect(h.edits.at(-1)?.embeds?.[1].toJSON().title).toBe('Your build: Your saved build'))
+    const embeds=h.edits.at(-1)?.embeds?.map(x=>x.toJSON())??[]
+    expect(embeds.map(x=>x.title)).toEqual(['Shared build: Shared source','Your build: Your saved build'])
+    expect(embeds.every(x=>x.image?.url.startsWith('attachment://'))).toBe(true)
+    expect(readPublicWithCover).toHaveBeenCalledExactlyOnceWith('PUB123')
+    expect(listPublished).toHaveBeenCalledExactlyOnceWith(owner)
+    expect(readPublishedWithCover).toHaveBeenCalledExactlyOnceWith(owner,'OWN123')
+    expect(h.componentId('create-own')).toBeDefined()
+    expect(h.componentId('share')).toBeUndefined()
+    expect(h.render).not.toHaveBeenCalled()
+    expect(h.finalize).not.toHaveBeenCalled()
+    expect(h.send).not.toHaveBeenCalled()
+    const newOwn=await harness(false,{readPublicWithCover,listPublished:async()=>({shares:[],nextCursor:null}),readPublished:async()=>owned},{},false,'share','build-public:compare:PUB123')
+    expect(newOwn.componentId('create-own')).toBeDefined()
+    expect(newOwn.componentId('upload-new')).toBeDefined()
+    await newOwn.click(newOwn.componentId('create-own'))
+    expect(newOwn.componentLabel('share')).toBe('Share Your Build')
+    expect(newOwn.edits.at(-1)?.embeds?.map(x=>x.toJSON().title)).toEqual(['Shared build: Shared source','Your build: My Build - Fixture nickname'])
+    expect(newOwn.finalize).not.toHaveBeenCalled()
+    expect(newOwn.send).not.toHaveBeenCalled()
+  })
+  it('does not compare revoked or mismatched public sources or a copied foreign message button',async()=>{
+    const readPublicWithCover=vi.fn(async()=>{throw Error('revoked')})
+    const h=await harness(false,{readPublicWithCover,listPublished:vi.fn(async()=>({shares:[],nextCursor:null}))},{},false,'share','build-public:compare:PUB123')
+    expect(h.edits.at(-1)?.content).toBe('This shared build is unavailable.')
+    expect(h.send).not.toHaveBeenCalled()
+    const copied=await harness(false,{readPublicWithCover},{publicAuthor:otherGuildId},false,'share','build-public:compare:PUB123')
+    expect(copied.edits.at(-1)?.content).toBe('Build collages are unavailable here.')
+    expect(readPublicWithCover).toHaveBeenCalledTimes(1)
+  })
+  it('routes the persistent Create Build button into the existing preset/name workflow and native upload fallback',async()=>{
+    const h=await harness(false,{},{},false,'create','build-public:create')
+    expect(h.showModal).toHaveBeenCalledOnce()
+    expect(h.modalData().title).toBe('Build settings')
+    expect(h.componentId('share')).toBeDefined()
+    expect(h.componentId('upload-new')).toBeDefined()
+    await h.click(h.componentId('upload-new'))
+    expect(h.showModal).toHaveBeenCalledTimes(3)
+    expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
+    expect(h.send).not.toHaveBeenCalled()
+    const upload=await harness(false,{latest:async()=>undefined},{},false,'create','build-public:create')
+    expect(upload.showModal).toHaveBeenCalledTimes(2)
+    expect(upload.modalData().title).toBe('Build settings')
+    expect(upload.dependencies.readUpload).toHaveBeenCalledOnce()
+    expect(upload.componentId('share')).toBeDefined()
+    expect(upload.send).not.toHaveBeenCalled()
+  })
+
   it('opens the small settings modal directly then acknowledges before rendering', async () => {
     const h = await harness(true, {}, {}, false)
     const data = createBuildCommand(()=>undefined).data
@@ -455,6 +525,8 @@ describe('/build command', () => {
     expect(h.send).toHaveBeenCalledOnce()
     expect(h.payload().embeds?.[0].toJSON().author?.name).toBe('Fixture guild name shared a build')
     expect(h.payload().embeds?.[0].toJSON().thumbnail?.url).toContain('cdn.discordapp.com/avatars/')
+    expect(h.payload().embeds?.[0].toJSON().footer?.text).toBe('Made with The Tower Run Tracker Build Studio\nUse /build to create a collage.')
+    expect(h.payload().components?.[0].toJSON().components.map(x=>x.label)).toEqual(['Compare','Create Build','Go to Website'])
     expect(h.finalize).not.toHaveBeenCalled()
     expect(h.render).not.toHaveBeenCalled()
     expect(h.dependencies.latest).not.toHaveBeenCalled()
@@ -660,6 +732,8 @@ describe('/build command', () => {
     expect(h.payload().embeds?.[0].toJSON().image?.url).toBe('attachment://build-1.png')
     expect(h.payload().embeds?.[0].toJSON().author?.name).toBe('Fixture guild name shared a build')
     expect(h.payload().embeds?.[0].toJSON().thumbnail?.url).toContain('cdn.discordapp.com/avatars/')
+    expect(h.payload().embeds?.[0].toJSON().footer?.text).toBe('Made with The Tower Run Tracker Build Studio\nUse /build to create a collage.')
+    expect(h.payload().components?.[0].toJSON().components.map(x=>x.label)).toEqual(['Compare','Create Build','Go to Website'])
     expect(h.payload().nonce).toMatch(/^[0-9a-f]{25}$/)
     expect(h.payload().enforceNonce).toBe(true)
     expect(JSON.stringify(await h.finalize.mock.results[0].value)).not.toContain('private-canary')

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BUILD_STUDIO_MAX_RESPONSE_BYTES, createStudioDraft, previewBuildStudioToolExport } from '@tmrxjd/platform/tools/build-studio'
+import { BUILD_STUDIO_MAX_RESPONSE_BYTES, BUILD_STUDIO_MAX_PNG_BYTES, createStudioDraft, previewBuildStudioToolExport } from '@tmrxjd/platform/tools/build-studio'
 import { createStudioDevExecutionTransport } from './build-studio-function-execution'
 import { createBuildStudioFunction } from './build-studio-function'
 import { STUDIO_GUEST_TEST } from './build-studio-guest-test'
@@ -133,5 +133,78 @@ describe('isolated Dev normal-session execution transport',()=>{
     expect(sdk.execute).not.toHaveBeenCalled()
     await expect(backend.cover(code,discord)).rejects.toThrow('request failed')
     expect(request).toHaveBeenCalledOnce()
+  })
+})
+
+
+describe('public build comparison source retrieval',()=>{
+  it('uses only the public GET resolver and exact stored file token, never owner POST commands',async()=>{
+    const storedCode='AbC123',storedShare={...share,code:storedCode}
+    const storedImage=imageUrl.replace('/'+code+'/view','/'+storedCode+'/view')
+    sdk.execute.mockImplementation(async(_id,_body,_async,path)=>path.endsWith('/image-url')?completed({url:storedImage}):completed({share:storedShare}))
+    const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
+    expect(await backend.readPublicWithCover('abc123')).toEqual({share:storedShare,png})
+    expect(sdk.execute.mock.calls.map(([,body,,path,method])=>({body,path,method}))).toEqual([
+      {body:'',path:'/s/abc123',method:'GET'},
+      {body:'',path:'/s/'+storedCode+'/image-url',method:'GET'},
+      {body:'',path:'/s/'+storedCode,method:'GET'},
+    ])
+    expect(request).toHaveBeenCalledExactlyOnceWith(storedImage,expect.objectContaining({redirect:'error',cache:'no-store'}))
+    expect((request.mock.calls[0] as unknown[])[1]).not.toHaveProperty('headers')
+  })
+  it('uses only direct public GETs for public Function publications without SDK or bearer headers',async()=>{
+    const base='https://share.example/functions/build/'
+    const request=vi.fn(async(url:RequestInfo|URL)=>String(url).endsWith('.png')?new Response(png,{headers:{'Content-Type':'image/png'}}):Response.json({share}))
+    expect(await createBuildStudioFunction({functionUrl:base,token},request).readPublicWithCover('abc123')).toEqual({share,png})
+    expect(request.mock.calls.map(([url])=>String(url))).toEqual([base+'s/abc123',base+'s/'+code+'.png',base+'s/'+code])
+    expect(request.mock.calls.every(call=>(call as unknown[])[1]&& !('headers' in ((call as unknown[])[1] as object)))).toBe(true)
+    expect(sdk.execute).not.toHaveBeenCalled()
+  })
+  it('does not fetch an image for a code-only public publication',async()=>{
+    const noCover={...share,pngAvailable:false}
+    sdk.execute.mockResolvedValue(completed({share:noCover}))
+    const request=vi.fn()
+    expect(await createBuildStudioFunction({sdkOnlyDev:config,token},request).readPublicWithCover(code)).toEqual({share:noCover,png:undefined})
+    expect(sdk.execute).toHaveBeenCalledTimes(1)
+    expect(request).not.toHaveBeenCalled()
+  })
+  it.each([{code:'../owner'}, {code:'!ABC123'}, {code:'12345'}, {code:'ABCDEFGHIJKLM'}])('rejects invalid references before any transport $code',async({code})=>{
+    const request=vi.fn()
+    await expect(createBuildStudioFunction({sdkOnlyDev:config,token},request).readPublicWithCover(code)).rejects.toThrow()
+    expect(sdk.execute).not.toHaveBeenCalled();expect(request).not.toHaveBeenCalled()
+  })
+  it.each([{...share,code:'XYZ789'}, {...share,code:'AbC123xyz456'}, {...share,expiresAt:'2000-01-01T00:00:00Z'}, {...share,ownerId:'should-never-be-exposed'}])('rejects wrong exact code, expired or private response shape',async invalid=>{
+    sdk.execute.mockResolvedValue(completed({share:invalid}))
+    const request=vi.fn()
+    const supplied=invalid.code.length===12?'ABC123XYZ456':code
+    await expect(createBuildStudioFunction({sdkOnlyDev:config,token},request).readPublicWithCover(supplied)).rejects.toThrow('Build unavailable')
+    expect(request).not.toHaveBeenCalled()
+  })
+  it.each([imageUrl.replace('public-api.example','untrusted.example'),imageUrl.replace('/'+code+'/view','/abc123/view'),imageUrl.replace('project=dev-project','project=production'),imageUrl+'&token='+'b'.repeat(40)])('rejects non-exact token URL without fetching',async url=>{
+    sdk.execute.mockImplementation(async(_id,_body,_async,path)=>path.endsWith('/image-url')?completed({url}):completed({share}))
+    const request=vi.fn()
+    await expect(createBuildStudioFunction({sdkOnlyDev:config,token},request).readPublicWithCover(code)).rejects.toThrow('Invalid published image address')
+    expect(request).not.toHaveBeenCalled()
+  })
+  it.each(['missing','token revoked','expired','changed'] as const)('rejects stale public cover after file retrieval: %s',async failure=>{
+    sdk.execute.mockResolvedValueOnce(completed({share})).mockResolvedValueOnce(completed({url:imageUrl}))
+    if(failure==='missing')sdk.execute.mockResolvedValueOnce(completed({error:'missing'},404))
+    else if(failure==='token revoked')sdk.execute.mockResolvedValueOnce(completed({share:{...share,pngAvailable:false}}))
+    else if(failure==='expired')sdk.execute.mockResolvedValueOnce(completed({share:{...share,expiresAt:'2000-01-01T00:00:00Z'}}))
+    else sdk.execute.mockResolvedValueOnce(completed({share:{...share,publishedAt:'2026-12-31T00:00:00Z'}}))
+    const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    await expect(createBuildStudioFunction({sdkOnlyDev:config,token},request).readPublicWithCover(code)).rejects.toThrow()
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+  it.each(['other content','invalid signature','oversized bytes','oversized dimensions'] as const)('rejects invalid public PNG bounds: %s',async failure=>{
+    sdk.execute.mockResolvedValueOnce(completed({share})).mockResolvedValueOnce(completed({url:imageUrl}))
+    let body=Buffer.from(png)
+    if(failure==='invalid signature')body[0]=0
+    if(failure==='oversized bytes')body=Buffer.alloc(BUILD_STUDIO_MAX_PNG_BYTES+1)
+    if(failure==='oversized dimensions')body.writeUInt32BE(0xffffffff,16)
+    const request=vi.fn(async()=>new Response(body,{headers:{'Content-Type':failure==='other content'?'text/plain':'image/png'}}))
+    await expect(createBuildStudioFunction({sdkOnlyDev:config,token},request).readPublicWithCover(code)).rejects.toThrow()
+    expect(sdk.execute).toHaveBeenCalledTimes(2)
   })
 })

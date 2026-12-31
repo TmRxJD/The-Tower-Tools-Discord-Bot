@@ -1,10 +1,10 @@
 import { buildStudioCodesEqual, BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES, BUILD_STUDIO_APPEARANCE_PALETTE, studioSetAppearance } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
-import { EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from 'discord.js'
+import { EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from 'discord.js'
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
 import type { CommandModule } from '../core/command-types'
 import type { ToolsBotClient } from '../core/tools-bot-client'
-import { buildStudioDiscordMedia, createBuildDiscordDelivery, isBuildGuildAllowed } from '../services/build-studio-adapter'
+import { buildStudioDiscordMedia, createBuildDiscordDelivery, isBuildGuildAllowed, parseBuildPublicAction } from '../services/build-studio-adapter'
 import { BuildExportAttachmentError, readBuildExportAttachment } from '../services/build-studio-adapter-source'
 import { logger } from '../core/logger'
 import { buildControls, type BuildChoice } from './build-controls'
@@ -60,6 +60,7 @@ export interface BuildCommandRuntime {
   readPublished?(ownerId: string, code: string): Promise<BuildStudioShare>
   publishedCover?(code: string, ownerId: string): Promise<Uint8Array>
   readPublishedWithCover?(ownerId:string,code:string):Promise<{share:BuildStudioShare;png?:Uint8Array}>
+  readPublicWithCover?(code:string):Promise<{share:BuildStudioShare;png?:Uint8Array}>
   backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
   prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[], options?:{targetSchemaVersion?:4}): Promise<BuildStudioSnapshot>
   createRenderSession?():BuildRenderSession
@@ -72,12 +73,23 @@ export interface BuildCommandRuntime {
 let runtime: BuildCommandRuntime | undefined
 export function configureBuildCommand(next: BuildCommandRuntime) { runtime = next }
 
+type BuildEntryInteraction=ChatInputCommandInteraction|ButtonInteraction|ModalSubmitInteraction
+type ComparisonSource={share:BuildStudioShare;png?:Uint8Array}
+type BuildEntry={operation:'create'|'share'|'compare';attachment?:Attachment;allowUpload?:boolean;acknowledged?:boolean;comparisonCode?:string;comparisonSource?:ComparisonSource}
+
 export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undefined): CommandModule<ChatInputCommandInteraction> {
-  return {
-    data: data.toJSON(),
-    skipAppwriteIdentityResolution: true,
-    async execute(command) {
-      const dependencies = getRuntime()
+  return {data:data.toJSON(),skipAppwriteIdentityResolution:true,execute:command=>executeBuildEntry(command,getRuntime(),{operation:command.options.getSubcommand()==='share'?'share':'create',attachment:command.options.getAttachment('export')??undefined})}
+}
+
+export async function handleBuildPublicButton(interaction:ButtonInteraction,getRuntime:()=>BuildCommandRuntime|undefined=()=>runtime){
+  const action=parseBuildPublicAction(interaction.customId),dependencies=getRuntime()
+  if(!action||!dependencies||!interaction.client.user||interaction.message.author.id!==interaction.client.user.id||!isBuildGuildAllowed(interaction.guildId,dependencies.allowedGuildId,dependencies.allowedGuildIds)||!interaction.guildId||!interaction.channelId){
+    await interaction.reply({content:'Build collages are unavailable here.',flags:MessageFlags.Ephemeral});return
+  }
+  return executeBuildEntry(interaction,dependencies,action.action==='compare'?{operation:'compare',comparisonCode:action.code}:{operation:'create',allowUpload:true})
+}
+
+async function executeBuildEntry(command:BuildEntryInteraction,dependencies:BuildCommandRuntime|undefined,entry:BuildEntry){
       if (!dependencies || !isBuildGuildAllowed(command.guildId, dependencies.allowedGuildId, dependencies.allowedGuildIds) || !command.guildId || !command.channelId) {
         await command.reply({ content: 'Build collages are unavailable here.', flags: MessageFlags.Ephemeral })
         return
@@ -86,13 +98,15 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const client = command.client as ToolsBotClient
       const registry = client.scopedInteractionSessions
       const sessionId = randomUUID()
-      const operation = command.options.getSubcommand()
+      const operation=entry.operation
+      let comparisonSource=entry.comparisonSource
+      let initialComparisonList:Promise<Awaited<ReturnType<NonNullable<BuildCommandRuntime['listPublished']>>>|undefined>|undefined
       let editing=operation==='create'
       let needsReplacement=false
       const platformPromise = import('@tmrxjd/platform/tools/build-studio')
       type Draft = ReturnType<Awaited<typeof platformPromise>['createStudioDraft']>
       let draft!: Draft
-      let interaction:ChatInputCommandInteraction|ModalSubmitInteraction=command
+      let interaction:BuildEntryInteraction=command
       let existingShare: BuildStudioShare | undefined
       const artwork: StudioArtworkBytes[] = []
       let renderer:Pick<BuildCommandRuntime,'prepare'|'render'|'gameBackground'>&{preview?:BuildRenderSession['preview']}=dependencies
@@ -118,16 +132,16 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       let presetChoices: {title:string;values:Partial<Record<BuildStudioImportPresetDomain,string>>}[] = []
 
       if (operation === 'create') {
-        const attachment=command.options.getAttachment('export')
+        const attachment=entry.attachment
         const scan=(async()=>{
           let bytes:Uint8Array|undefined
           try{bytes=attachment?await(dependencies.readUpload??readBuildExportAttachment)(attachment):await dependencies.latest?.(ownerId)}
           catch(error){
             const category=error instanceof BuildExportAttachmentError?error.category:'source-unavailable'
             logger.warn('Build Studio source unavailable: '+category)
-            return {error:category==='attachment-size'?'Choose a tool_export.json of 10 MiB or less.':'Could not download the export. Choose the file again.'}
+            return {error:category==='attachment-size'?'Choose a tool_export.json of 10 MiB or less.':'Could not download the export. Choose the file again.',missing:!attachment}
           }
-          if(!bytes)return {error:'No saved export found. Attach your tool_export.json to /build create.'}
+          if(!bytes)return {error:'No saved export found. Attach your tool_export.json to /build create.',missing:true}
           try{
             const platform=await platformPromise,imported=platform.previewBuildStudioToolExport(bytes)
             const model=platform.createStudioDraft({...imported,sdkVersion:dependencies.sdkVersion})
@@ -135,11 +149,18 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           }catch{logger.warn('Build Studio source unavailable: export-parse');return {error:'Choose a valid official tool_export.json.'}}
         })()
         let timer:ReturnType<typeof setTimeout>|undefined
-        const fast=attachment&&attachment.size>1024*1024?undefined:await Promise.race([scan,new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),1250)})]).finally(()=>{if(timer)clearTimeout(timer)})
-        if(!fast)await command.reply({content:'Reading your export.',flags:MessageFlags.Ephemeral})
+        const fast=entry.acknowledged||attachment&&attachment.size>1024*1024?undefined:await Promise.race([scan,new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),1250)})]).finally(()=>{if(timer)clearTimeout(timer)})
+        if(!fast&&!entry.acknowledged)await command.reply({content:'Reading your export.',flags:MessageFlags.Ephemeral})
         const result=fast??await scan
         async function fail(text:string){if(fast)await command.reply({content:text,flags:MessageFlags.Ephemeral});else await command.editReply({content:text,components:[]})}
-        if('error'in result){await fail(result.error!);return}
+        if('error'in result){
+          if(result.missing&&entry.allowUpload&&!entry.attachment){
+            const upload=await uploadExport(command,sessionId,registry,ownerId,!fast)
+            if(upload)await executeBuildEntry(upload.interaction,dependencies,{operation:'create',attachment:upload.file,acknowledged:true,comparisonSource})
+            return
+          }
+          await fail(result.error!);return
+        }
         draft=result.draft!
         const available=draft.cards()
         if(!available.length){await fail('No shareable sections found in that export.');return}
@@ -166,7 +187,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         draft.setLayout(studioSetAppearance(draft.snapshot().layout,{surface:'solid'}))
         rememberedSolidColor=draft.snapshot().layout.cardColor
         adjustWidth()
-        let trigger:ChatInputCommandInteraction|ButtonInteraction=command
+        let trigger:ChatInputCommandInteraction|ButtonInteraction=command as ChatInputCommandInteraction|ButtonInteraction
         if(!fast){
           const configure=buildControls('build:'+sessionId+':scan',{buttons:[{id:'customize',title:'Configure',primary:true}]})
           await command.editReply({content:'Export ready.',components:configure.rows})
@@ -197,8 +218,16 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           await interaction.editReply('Could not prepare the build. Run /build create again.').catch(()=>{})
           closeRenderer();return
         }finally{registry.unregister(sessionId)}
-      } else if (operation === 'share') {
-        await command.reply({ content: 'Loading your saved builds…', flags: MessageFlags.Ephemeral })
+      } else if (operation === 'share'||operation==='compare') {
+        await command.reply({content:operation==='compare'?'Loading the selected build and your saved builds.':'Loading your saved builds.',flags:MessageFlags.Ephemeral})
+        if(operation==='compare'){
+          initialComparisonList=dependencies.listPublished?.(ownerId).catch(()=>undefined)
+          try{
+            if(!entry.comparisonCode||!dependencies.readPublicWithCover)throw Error('Unavailable')
+            comparisonSource=await dependencies.readPublicWithCover(entry.comparisonCode)
+            if(!buildStudioCodesEqual(comparisonSource.share.code,entry.comparisonCode)||Date.parse(comparisonSource.share.expiresAt)<=Date.now())throw Error('Unavailable')
+          }catch{await command.editReply({content:'This shared build is unavailable.',components:[]});return}
+        }
       } else return
 
       const platform = await platformPromise
@@ -223,7 +252,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       type Screen = 'existing' | 'existing-loading' | 'preview' | 'retry'
       type VisiblePreview=Omit<StudioPreview,'code'>&{code?:string}
       const state: { screen: Screen; page: number; choices: BuildChoice[]; preview?: VisiblePreview } =
-        { screen: operation === 'share' ? 'existing' : 'retry', page: 0, choices: [] }
+        { screen: operation !== 'create' ? 'existing' : 'retry', page: 0, choices: [] }
       let backgroundPage=0
       let existingCursor: string | undefined
       let nextExistingCursor: string | null = null
@@ -305,6 +334,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           title='Your published builds';choices=state.choices;picker='Choose a build'
           if(previousExistingCursors.length)buttons.push({id:'existing-prev',title:'Previous'})
           if(nextExistingCursor)buttons.push({id:'existing-next',title:'Next'})
+          if(comparisonSource)buttons.push({id:'create-own',title:'Create Build',primary:true},{id:'upload-new',title:'Upload Export'})
         }else if(state.screen==='existing-loading'||existingShare){
           title=existingShare?'Build preview':'Loading build preview.'
           if(canChooseAnother){
@@ -313,8 +343,11 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             if(previousExistingCursors.length)buttons.push({id:'existing-prev',title:'Previous builds'})
             if(nextExistingCursor)buttons.push({id:'existing-next',title:'More builds'})
           }
-          if(existingShare&&savedFactory&&existingShare.snapshot.schemaVersion>=3)buttons.unshift({id:'edit-saved',title:(existingShare.snapshot.boards?.length??1)>1?'Edit as one board':'Edit'})
-          buttons.push({id:'share',title:'Share',success:true})
+          if(comparisonSource)buttons.push({id:'create-own',title:'Create Build',primary:true},{id:'upload-new',title:'Upload Export'})
+          else{
+            if(existingShare&&savedFactory&&existingShare.snapshot.schemaVersion>=3)buttons.unshift({id:'edit-saved',title:(existingShare.snapshot.boards?.length??1)>1?'Edit as one board':'Edit'})
+            buttons.push({id:'share',title:'Share',success:true})
+          }
         }else{
           title='Build preview'
           const layout=draft.snapshot().layout,cards=draft.cards()
@@ -329,11 +362,28 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             menus.push({id:'card-color',title:'Card color',choices:BUILD_STUDIO_APPEARANCE_PALETTE.map(item=>({id:item.id,title:item.name,selected:layout.cardColor===item.value}))})
           }
           buttons.unshift({id:'edit',title:'Edit'},{id:'style-toggle',title:layout.surface==='glass'?'Style: Glass':'Style: Solid'})
-          if(state.screen==='preview'&&!needsReplacement)buttons.push({id:'share',title:'Share',success:true})
+          if(state.screen==='preview'&&entry.allowUpload&&!entry.attachment)buttons.push({id:'upload-new',title:'Upload Export'})
+          if(state.screen==='preview'&&!needsReplacement)buttons.push({id:'share',title:comparisonSource?'Share Your Build':'Share',success:true})
           else if(state.screen!=='preview')buttons.push({id:'preview',title:'Retry preview',primary:true},{id:'link',title:'Preview link only'})
         }
         controls=buildControls('build:'+sessionId+':'+(keepRevision?revision:++revision),{choices,picker,page:state.page,buttons,menus})
         const preview = state.screen === 'preview' ? state.preview : undefined
+        if(comparisonSource){
+          const source=comparisonSource.share, own=preview?.snapshot
+          const images=[...(comparisonSource.png?[{boardId:'reference',png:comparisonSource.png}]:[]),...(preview?.images.slice(0,1)??[])]
+          const media=buildStudioDiscordMedia(images)
+          const reference=(comparisonSource.png?media.embeds[0]:undefined)??new EmbedBuilder()
+          reference.setColor(0x27c4db).setTitle('Shared build: '+(source.snapshot.boards?.[0]?.name??'Build collage')).setURL(platform.buildStudioSharePageUrl(dependencies!.siteBaseUrl,source.code)).setDescription('Code: '+source.code+(comparisonSource.png?'':'\nNo published image.'))
+          const yourImage=preview?.images[0]
+          const yours=(yourImage?media.embeds[comparisonSource.png?1:0]:undefined)??new EmbedBuilder()
+          yours.setColor(0x27c4db).setTitle('Your build: '+(own?.boards?.[0]?.name??'Build collage'))
+            .setDescription(preview?.code?'Code: '+preview.code:preview?'Private preview.':state.screen==='existing-loading'?'Loading your published collage.':'Choose a saved build or create one.')
+          if(preview?.code)yours.setURL(platform.buildStudioSharePageUrl(dependencies!.siteBaseUrl,preview.code))
+          const nextId='compare:'+source.code+':'+(preview?.previewId??state.screen+':'+(pendingCode??''))
+          const replace=shownPreviewId!==nextId
+          shownPreviewId=nextId
+          return{content:note??'',components:controls.rows,embeds:[reference,yours],...(replace?{attachments:[],files:media.files}:{}),allowedMentions:{parse:[]}}
+        }
         const media = preview ? buildStudioDiscordMedia(preview.images) : undefined
         const replaceFiles = shownPreviewId !== preview?.previewId
         shownPreviewId = preview?.previewId
@@ -434,7 +484,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         show('preview')
         logger.info('Build Studio preview prepared in ' + (Date.now() - started) + 'ms.')
       }
-      if (operation === 'share') {
+      if (operation !== 'create') {
         try { await loadExisting(); if (!state.choices.length) initialNote = 'No active published builds.' }
         catch { initialNote = 'Could not open your published builds. Try again.' }
       } else if (draft.cards().some(card => card.selected)) {
@@ -461,10 +511,12 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       if(initiallyLoadingExisting)settleExisting()
       async function loadExisting(cursor?: string) {
         if (!dependencies!.listPublished || !dependencies!.readPublished) throw new Error('Published builds unavailable.')
-        const result = await dependencies!.listPublished(ownerId, cursor)
+        const result=initialComparisonList&&!cursor?await initialComparisonList:await dependencies!.listPublished(ownerId,cursor)
+        initialComparisonList=undefined
+        if(!result)throw Error('Saved builds unavailable.')
         existingCursor = cursor
         nextExistingCursor = result.nextCursor
-        state.choices = [...result.shares].sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).map(item => ({ id: item.code, title: item.preset[0].toUpperCase() + item.preset.slice(1) + ' - ' + item.publishedAt.slice(0, 10) + ' - ' + item.code }))
+        state.choices = result.shares.filter(item=>!comparisonSource||!buildStudioCodesEqual(item.code,comparisonSource.share.code)).sort((a,b)=>Date.parse(b.publishedAt)-Date.parse(a.publishedAt)).map(item => ({ id: item.code, title: item.preset[0].toUpperCase() + item.preset.slice(1) + ' - ' + item.publishedAt.slice(0, 10) + ' - ' + item.code }))
         existingShare = undefined
         state.preview = undefined
         existingGeneration++;pendingExisting=undefined;pendingCode=undefined;pendingNote=undefined
@@ -556,6 +608,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       }
       collector.on('collect', async component => {
         if (closed || !controls.ids.includes(component.customId) || !registry.owns(component)) return
+        if(comparisonSource&&Date.parse(comparisonSource.share.expiresAt)<=Date.now()){await component.update({content:'This shared build has expired.',components:[],embeds:[],attachments:[]}).catch(()=>{});collector.stop('expired');return}
         if (active) {
           await component.deferUpdate().catch(() => {})
           return
@@ -565,6 +618,18 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         let skipFinalUpdate=false
         const action = component.customId.split(':').pop()
         try {
+          if(action==='upload-new'&&component.isButton()&&(comparisonSource||entry.allowUpload&&!entry.attachment)){
+            skipFinalUpdate=true
+            const upload=await uploadExport(component,randomUUID(),registry,ownerId,false)
+            if(upload)await executeBuildEntry(upload.interaction,dependencies,{operation:'create',attachment:upload.file,acknowledged:true,comparisonSource})
+            return
+          }
+          if(action==='create-own'&&comparisonSource&&component.isButton()){
+            if(Date.parse(comparisonSource.share.expiresAt)<=Date.now())throw Error('Build unavailable.')
+            skipFinalUpdate=true
+            await executeBuildEntry(component,dependencies,{operation:'create',allowUpload:true,comparisonSource})
+            return
+          }
           if(action==='edit'&&editing&&component.isButton()){
             const modalId='build-settings:'+sessionId+':'+randomUUID().slice(0,8)
             register(modalId)
@@ -626,7 +691,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             }
           }
           if(action==='share'&&state.screen==='existing-loading'){await pendingExisting;if(state.screen==='existing-loading'||!state.preview){note=pendingNote??'Could not load this build.';return}}
-          if (action === 'share' && state.screen === 'preview' && state.preview && !needsReplacement) {
+          if (action === 'share' && state.screen === 'preview' && state.preview && !needsReplacement&&(!comparisonSource||editing)) {
             shareStage = 'idle'
             let outcome: 'sent' | 'duplicate'
             let sharedCode:string|undefined=state.preview.code
@@ -699,8 +764,34 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           void interaction.editReply({ content: 'Build session closed.', components: [], embeds: [], attachments: [] }).catch(() => {})
         }
       })
-    },
+}
+
+async function uploadExport(command:BuildEntryInteraction,sessionId:string,registry:ToolsBotClient['scopedInteractionSessions'],ownerId:string,acknowledged:boolean){
+  let trigger=command as ChatInputCommandInteraction|ButtonInteraction
+  if(acknowledged){
+    const controls=buildControls('build:'+sessionId+':upload',{buttons:[{id:'upload',title:'Upload export',primary:true}]})
+    await command.editReply({content:'No saved export found. Upload your tool_export.json.',components:controls.rows})
+    const message=await command.fetchReply()
+    registry.register({sessionId,ownerUserId:ownerId,messageId:message.id,componentCustomIds:controls.ids,ttlMs:TTL})
+    const button=await message.awaitMessageComponent({time:120_000,filter:item=>item.isButton()&&controls.ids.includes(item.customId)&&registry.owns(item)}).catch(()=>undefined)
+    if(!button?.isButton()){registry.unregister(sessionId);await command.editReply({content:'Build setup closed.',components:[]}).catch(()=>{});return}
+    trigger=button
   }
+  const modalId='build-upload:'+sessionId
+  const modal=new ModalBuilder().setCustomId(modalId).setTitle('Import build')
+    .addLabelComponents(new LabelBuilder().setLabel('tool_export.json').setFileUploadComponent(new FileUploadBuilder().setCustomId('export').setRequired(true).setMinValues(1).setMaxValues(1)))
+  registry.register({sessionId,ownerUserId:ownerId,modalCustomIds:[modalId],ttlMs:TTL})
+  try{
+    await trigger.showModal(modal)
+    const submitted=await trigger.awaitModalSubmit({time:120_000,filter:item=>item.customId===modalId&&item.user.id===ownerId&&item.guildId===command.guildId&&item.channelId===command.channelId&&registry.owns(item)}).catch(()=>undefined)
+    if(!submitted){if(acknowledged)await command.editReply({content:'Build setup closed.',components:[]}).catch(()=>{});return}
+    const files=submitted.fields.getUploadedFiles('export',true)
+    if(files.size!==1){await submitted.reply({content:'Choose one tool_export.json.',flags:MessageFlags.Ephemeral});return}
+    if(acknowledged&&submitted.isFromMessage()){
+      await submitted.deferUpdate();await submitted.editReply({content:'Reading your export.',components:[]})
+    }else await submitted.reply({content:'Reading your export.',flags:MessageFlags.Ephemeral})
+    return{interaction:submitted,file:files.first()!}
+  }finally{registry.unregister(sessionId)}
 }
 
 export const buildCommand = createBuildCommand(() => runtime)

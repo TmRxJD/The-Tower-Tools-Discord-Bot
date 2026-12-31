@@ -1,6 +1,6 @@
 import { createStudioDevExecutionTransport, type StudioDevExecutionConfig } from './build-studio-function-execution'
 import {
-  buildStudioCodesEqual, BUILD_STUDIO_MAX_CANVAS_DIMENSION, BUILD_STUDIO_MAX_CANVAS_PIXELS, BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES, buildStudioShareAssetUrl,
+  buildStudioCodesEqual, buildStudioCodeSchema, BUILD_STUDIO_MAX_CANVAS_DIMENSION, BUILD_STUDIO_MAX_CANVAS_PIXELS, BUILD_STUDIO_MAX_PNG_BYTES, BUILD_STUDIO_MAX_RESPONSE_BYTES, BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES, buildStudioShareAssetUrl,
   buildStudioBotOwnerResponseSchema, buildStudioBotPreviewResponseSchema, buildStudioReservationResponseSchema, buildStudioShareResponseSchema, buildStudioShareListResponseSchema,
   type BuildStudioCommand, type StudioPublicationBackend,
 } from '@tmrxjd/platform/tools/build-studio'
@@ -50,12 +50,37 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
     return share
   }
 
+  // The public resolver is deliberately separate from every owner/bot command.
+  // Only active published snapshots from the same read-only GET route as the website
+  // can be loaded; the caller's Discord identity and owner mapping are not needed.
+  async function readPublic(code:string) {
+    const reference=buildStudioCodeSchema.parse(code)
+    const response=execution ? await execution.publicShare(reference) : await request(new URL('s/'+reference,input.functionUrl!.replace(/\/?$/,'/')).href, {
+      method:'GET',redirect:'error',signal:AbortSignal.timeout(10_000),cache:'no-store',
+    })
+    const bytes=await boundedBody(response,BUILD_STUDIO_MAX_RESPONSE_BYTES)
+    let value:unknown
+    try { value=JSON.parse(bytes.toString('utf8')) } catch { throw new Error('Build unavailable.') }
+    const parsed=buildStudioShareResponseSchema.safeParse(value)
+    if(!parsed.success||!buildStudioCodesEqual(parsed.data.share.code,reference)||Date.parse(parsed.data.share.expiresAt)<=Date.now())throw new Error('Build unavailable.')
+    return parsed.data.share
+  }
+
   function validatedImageUrl(imageUrl:string,code:string){
     const url = new URL(imageUrl), config = input.sdkOnlyDev!
     const expected = new URL(config.publicStorageEndpoint.replace(/\/$/, '') + '/storage/buckets/build-studio-dev-png/files/' + code + '/view')
     if (url.protocol !== 'https:' || url.origin !== expected.origin || url.pathname !== expected.pathname || url.username || url.password || url.hash
       || url.searchParams.size !== 2 || url.searchParams.get('project') !== config.projectId || !/^[-\w.]{32,2048}$/.test(url.searchParams.get('token') ?? '')) throw new Error('Invalid published image address.')
     return url.href
+  }
+  async function resolvePublicCoverUrl(code:string){
+    if(!execution)return buildStudioShareAssetUrl(input.functionUrl!,code)
+    const result=await execution.imageUrl(code)
+    const bytes=await boundedBody(result,4096)
+    let payload:unknown
+    try { payload=JSON.parse(bytes.toString('utf8')) } catch { throw new Error('Build cover is unavailable.') }
+    if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 1 || !('url' in payload) || typeof payload.url !== 'string') throw new Error('Build cover is unavailable.')
+    return validatedImageUrl(payload.url,code)
   }
   async function fetchCover(imageUrl:string){
       const response = await request(imageUrl, {
@@ -75,15 +100,7 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       const stored = execution && discordUserId ? verified??await read(discordUserId,code) : undefined
       if (execution && !stored?.pngAvailable) throw new Error('Build cover is unavailable.')
       if (stored) code = stored.code
-      let imageUrl: string
-      if (execution) {
-        const result = await execution.imageUrl(code)
-        const bytes = await boundedBody(result, 4096)
-        const payload: unknown = JSON.parse(bytes.toString('utf8'))
-        if (!payload || typeof payload !== 'object' || Object.keys(payload).length !== 1 || !('url' in payload) || typeof payload.url !== 'string') throw new Error('Build cover is unavailable.')
-        imageUrl=validatedImageUrl(payload.url,code)
-      } else imageUrl = buildStudioShareAssetUrl(input.functionUrl!, code)
-      const png=await fetchCover(imageUrl)
+      const png=await fetchCover(await resolvePublicCoverUrl(code))
       if (execution && !(await read(discordUserId!, code)).pngAvailable) throw new Error('Build cover is unavailable.')
       return png
   }
@@ -113,6 +130,18 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       const share=await read(discordUserId,code)
       const png=share.pngAvailable?await cover(share.code,discordUserId,share):undefined
       return{share,png}
+    },
+    async readPublicWithCover(code:string){
+      const share=await readPublic(code)
+      if(!share.pngAvailable)return {share,png:undefined}
+      // Resolve against the canonical stored spelling, not arbitrary caller casing.
+      // Direct Function PNGs and SDK-only signed file tokens both use public routes.
+      const png=await fetchCover(await resolvePublicCoverUrl(share.code))
+      // An image token can outlive revocation. Re-read the public publication after
+      // fetching pixels, and never expose stale or replaced metadata or images.
+      const current=await readPublic(share.code)
+      if(current.code!==share.code||!current.pngAvailable||JSON.stringify(current)!==JSON.stringify(share))throw new Error('Build unavailable.')
+      return {share:current,png}
     },
     backendForOwner(discordUserId: string, artwork: StudioArtworkBytes[] = []): StudioPublicationBackend {
       return {
