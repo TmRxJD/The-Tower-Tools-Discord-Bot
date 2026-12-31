@@ -40,7 +40,7 @@ const data = new SlashCommandBuilder().setName('build').setDescription('Create o
     .addAttachmentOption(option => option.setName('export').setDescription('tool_export.json (omit to use your latest export)')))
   .addSubcommand(command => command.setName('share').setDescription('Share one of your saved build collages'))
 
-export type BuildComparisonOptions={left?:string;right?:string;sections?:string[]}
+export type BuildComparisonOptions=import('@tmrxjd/platform/tools/build-studio').StudioComparisonOptions
 export interface BuildRenderSession {
   prepare(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[],options?:{targetSchemaVersion?:4}):Promise<BuildStudioSnapshot>
   render(snapshot:BuildStudioSnapshot,code?:string,artwork?:StudioArtworkBytes[]):ReturnType<StudioCanonicalRender>

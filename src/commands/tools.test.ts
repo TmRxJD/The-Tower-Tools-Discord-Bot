@@ -57,6 +57,9 @@ describe('tools hub URLs', () => {
     expect(description).toContain('**Ask TowerAI (Experimental)** **/ask**');
     expect(description).toContain('**Battle Conditions** **/battle_conditions**');
     expect(description).toContain('**Magic 8-Ball** **/8ball**');
+    expect(description).toContain('**Build Studio** **/build** — Create or share a build collage');
+    expect(description.length).toBeLessThanOrEqual(4096);
+    expect(sharedToolsCatalog.filter(tool => tool.botCommand === 'build')).toMatchObject([{id:'build-studio',path:'/builds'}]);
   });
 
   it.each([
@@ -73,6 +76,7 @@ describe('tools hub URLs', () => {
   });
 
   it.each([
+    ['build', '/builds'],
     ['bots', '/calculators/bots'],
     ['chart', '/tools/chart'],
     ['cph', '/tools?dialog=cph-calculator'],

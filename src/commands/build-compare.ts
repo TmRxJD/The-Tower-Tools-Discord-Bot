@@ -30,7 +30,6 @@ export async function executeBuildComparison(command:ButtonInteraction,dependenc
   const pages:(string|undefined)[]=[]
   const renderer=dependencies.createRenderSession()
   if(!renderer.compare){await renderer.close();await command.editReply({content:'Build comparison is unavailable.',components:[]});return}
-  const canonical=platform as typeof platform&{buildStudioComparisonPoster?:(left:BuildStudioSnapshot,right:BuildStudioSnapshot,options?:BuildComparisonOptions)=>{sections:{id:string;title:string}[]}}
   let target:BuildStudioSnapshot|undefined,owned:BuildStudioShare|undefined,draft:Draft|undefined
   let presets:Preset[]=[],preset='current',selectedCode:string|undefined
   let selectedSections:string[]|undefined,sectionChoices:BuildChoice[]=[],images:RendererOutput=[]
@@ -82,8 +81,8 @@ export async function executeBuildComparison(command:ButtonInteraction,dependenc
     images=[]
     if(!target||!alive(source)||owned&&!alive(owned))throw Error('Build unavailable')
     const options=comparisonOptions()
-    const poster=canonical.buildStudioComparisonPoster?.(source.snapshot,target,{...options,sections:undefined})
-    sectionChoices=(poster?.sections??[]).slice(0,25).map(section=>({id:section.id,title:section.title,selected:!selectedSections||selectedSections.includes(section.id)}))
+    const poster=platform.buildStudioComparisonPoster(source.snapshot,target,{...options,sections:undefined})
+    sectionChoices=poster.sections.slice(0,25).map(section=>({id:section.id,title:section.title,selected:!selectedSections||selectedSections.includes(section.id)}))
     const result=await renderer.compare!(source.snapshot,target,options)
     if(result.length!==1||result[0]?.boardId!=='comparison'||!result[0].png.byteLength||result[0].png.byteLength>MAX_BYTES)throw Error('Comparison image unavailable')
     images=result

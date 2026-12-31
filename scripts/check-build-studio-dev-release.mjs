@@ -3,11 +3,11 @@ import{readFileSync,realpathSync}from'node:fs'
 import{createHash}from'node:crypto'
 import{resolve,relative,isAbsolute}from'node:path'
 import{createRequire}from'node:module'
-const expected='sha512-yLTiZBK+70fPmUXsZMWOMvrDnruvz8tCLyOoPfSnOQuDfHYZpR60j9rdQORVP9ze17ZFMCdVDyE4se2JmVg0dQ=='
+const expected='sha512-kzVS4N0S47pnqYT/IwyB0WVfNXEHNHWL9i0nXnbDVmk+whg3jDejmhREwFOHclAc008oz/b99VnKIaG2IWUboA=='
 const manifest=JSON.parse(readFileSync('package.json','utf8'))
-assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.16')
+assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.17')
 assert.equal(manifest.dependencies.thetowersdk,'0.14.4')
-const response=await fetch('https://registry.npmjs.org/@tmrxjd%2fplatform/0.2.16',{signal:AbortSignal.timeout(15000)})
+const response=await fetch('https://registry.npmjs.org/@tmrxjd%2fplatform/0.2.17',{signal:AbortSignal.timeout(15000)})
 assert.equal(response.status,200)
 const metadata=await response.json()
 assert.equal(metadata.dist.integrity,expected)
@@ -17,12 +17,12 @@ if(process.argv.includes('--installed')){
  const nodeModules=realpathSync(resolve('node_modules'))
  const within=(parent,child)=>{const path=relative(parent,child);return Boolean(path)&&!path.startsWith('..')&&!isAbsolute(path)}
  assert(within(nodeModules,root),'Platform must resolve within this runner node_modules')
- assert.equal(JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version,'0.2.16')
+ assert.equal(JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version,'0.2.17')
  const pins={
   '@tmrxjd/platform/tools/build-studio':'02a5fff8098959b15f0afaa67e86bd32afdac0925e20a3d0fdda040e65c9fb81',
-  '@tmrxjd/platform/build-studio/browser':'7a2a75db404b05e1e7fc4053393a077fdd658de84b35bdd441a7041c2b53c6f3',
-  '@tmrxjd/platform/build-studio/browser/style.css':'3da9a4a867b151cb483c6f5154109e1ddf9e62daf962ef450c53cfa5da1ce87d',
-  '@tmrxjd/platform/build-studio/renderer':'bfbf3b2d75d5477fd9f81aafce41a489c0430fb04cf5dda174428b0e692f7b97',
+  '@tmrxjd/platform/build-studio/browser':'11f83c3bdbb456c3c62514040364b678a6d0cae03798a52ce08e907ec56b3dbd',
+  '@tmrxjd/platform/build-studio/browser/style.css':'9e9b762d895d10c2ca2d5199a20b18c52a9a1c6c67604c50ae9b13045bbf3348',
+  '@tmrxjd/platform/build-studio/renderer':'af9fe59dde295a7ce643376689acba3db250234644557d8a79526853c1c26fcd',
  }
  for(const[name,hash]of Object.entries(pins)){
   const resolved=realpathSync(require.resolve(name))
@@ -36,8 +36,11 @@ if(process.argv.includes('--installed')){
   'dist/tools/build-studio/build-studio-draft.js':'869093f904fe9094a645e7e2af876cf6ea8d1a414350802cb55791a4002e51d4',
   'dist/tools/build-studio/build-studio-reference.js':'4c3685d2a464e81e148aea9b32a324a86591dd37c6a70633b5992869f414739c',
   'dist/tools/build-studio/build-studio-service.js':'f33e3a5eb05c1d23ead3596f84b493a58f8479da10f14e16a53883001b13a633',
+  'dist/tools/build-studio/build-studio-comparison.js':'6518228beda6f4ada386b8acddc9fdd4baf492ae9c1657f30f5eb435ef7e5542',
+  'dist/tools/tools-catalog.js':'2cf2b19615a3e8852ebe77064969bf16484b0cba013eadbcd148d7e61bb7843a',
  }))assert.equal(createHash('sha256').update(readFileSync(resolve(root,name))).digest('hex'),hash)
- const{createStudioDraft,createStudioDraftFromSnapshot,studioSetAppearance,buildStudioBotPreviewResponseSchema,BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES,normalizeBuildStudioCode,buildStudioCodesEqual}=require('@tmrxjd/platform/tools/build-studio')
+ const{buildStudioComparisonPoster,createStudioDraft,createStudioDraftFromSnapshot,studioSetAppearance,buildStudioBotPreviewResponseSchema,BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES,normalizeBuildStudioCode,buildStudioCodesEqual}=require('@tmrxjd/platform/tools/build-studio')
+ assert.equal(typeof buildStudioComparisonPoster,'function')
  assert.equal(typeof createStudioDraft,'function')
  assert.equal(typeof createStudioDraftFromSnapshot,'function')
  assert.equal(typeof studioSetAppearance,'function')
@@ -46,4 +49,4 @@ if(process.argv.includes('--installed')){
  assert.equal(normalizeBuildStudioCode('aBc123'),'ABC123')
  assert.equal(buildStudioCodesEqual('abc123','ABC123'),true)
 }
-console.log('Exact approved Platform 0.2.16 registry/artifact contract verified; no bot login or deployment.')
+console.log('Exact approved Platform 0.2.17 registry/artifact contract verified; no bot login or deployment.')
