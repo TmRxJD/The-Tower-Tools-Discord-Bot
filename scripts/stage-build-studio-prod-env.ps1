@@ -2,7 +2,8 @@ param()
 $ErrorActionPreference = 'Stop'
 $header = '# Managed by the reviewed ToolsBot production runner: Build Studio only'
 
-function New-BuildStudioProductionText([hashtable]$Values,[hashtable]$Base,[string]$Root) {
+function New-BuildStudioProductionText([hashtable]$Values,[hashtable]$Base,[string]$Root,[string]$SdkVersion) {
+    if ($SdkVersion -cnotmatch '^\d+\.\d+\.\d+$') { throw 'Missing exact installed SDK version.' }
     $expected = @{
         BUILD_STUDIO_PROD_ENABLED = '1'
         BUILD_STUDIO_PROD_SDK_ONLY = 'true'
@@ -33,7 +34,7 @@ function New-BuildStudioProductionText([hashtable]$Values,[hashtable]$Base,[stri
     if ($Values.BUILD_STUDIO_ASSET_REVISION -cnotmatch '^[a-f0-9]{40}$') { throw 'Missing approved artwork revision.' }
     $runtime = [ordered]@{ BUILD_STUDIO_MODE = 'prod' }
     foreach ($key in ($expected.Keys | Sort-Object)) { $runtime[$key] = $expected[$key] }
-    $runtime.BUILD_STUDIO_SDK_VERSION = '0.14.4'
+    $runtime.BUILD_STUDIO_SDK_VERSION = $SdkVersion
     $runtime.BUILD_STUDIO_DELIVERY_DIRECTORY = (Join-Path $Root '.data/build-studio-delivery').Replace('\','/')
     $runtime.BUILD_STUDIO_FUNCTION_TOKEN = $Values.BUILD_STUDIO_FUNCTION_TOKEN
     return $header + "`n" + (($runtime.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join "`n") + "`n"
@@ -104,6 +105,9 @@ foreach($line in Get-Content -LiteralPath (Join-Path $root '.env.prod')) {
 }
 $values = @{}
 Get-ChildItem Env: | Where-Object Name -like 'BUILD_STUDIO_*' | ForEach-Object { $values[$_.Name]=$_.Value }
-$text = New-BuildStudioProductionText -Values $values -Base $base -Root $root
+$pinnedSdk = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).dependencies.thetowersdk
+$installedSdk = (Get-Content -LiteralPath (Join-Path $root 'node_modules/thetowersdk/package.json') -Raw | ConvertFrom-Json).version
+if ($pinnedSdk -cne $installedSdk) { throw 'Installed SDK does not match the exact production pin.' }
+$text = New-BuildStudioProductionText -Values $values -Base $base -Root $root -SdkVersion $installedSdk
 Write-BuildStudioProtectedOverride -Root $root -Text $text
 Write-Output 'Approved Build Studio feature-only production override staged securely; existing base config unchanged.'

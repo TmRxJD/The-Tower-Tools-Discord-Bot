@@ -395,7 +395,10 @@ describe('/build command', () => {
       return {...snapshot,layout:{...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({tileId,x:0,y:index*184,width:Math.floor(width*(gap?.84:1)),height:180}))}}
     })
     const h=await harness(true,{readUpload:async()=>bytes,prepare},{},false)
-    expect(prepare.mock.calls.map(([snapshot])=>snapshot.layout.canvasWidth)).toEqual([2560,3200])
+    const widths=prepare.mock.calls.map(([snapshot])=>snapshot.layout.canvasWidth)
+    expect(widths[0]).toBe(2560)
+    expect(widths.length).toBeLessThanOrEqual(3)
+    expect(new Set(widths).size).toBe(widths.length)
     expect(h.snapshot().layout.canvasWidth).toBe(2560)
     expect(h.render).toHaveBeenCalledOnce()
   })
@@ -404,7 +407,7 @@ describe('/build command', () => {
     const prepare=vi.fn(async(snapshot:BuildStudioSnapshot)=>{
       const width=snapshot.layout.canvasWidth!
       const poor=mode!=='good'&&width===initialWidth
-      const remainingGap=(mode==='still-sparse'||mode==='fallback-improves'&&width!==880)&&width!==initialWidth
+      const remainingGap=(mode==='still-sparse'||mode==='fallback-improves'&&width!==1200)&&width!==initialWidth
       const height=Math.round(width/1.52)-64
       const perTile=Math.floor(height/snapshot.layout.order.length)
       return {...snapshot,layout:{...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({
@@ -416,12 +419,18 @@ describe('/build command', () => {
     const count=Object.values(first.profile).reduce((n,domain)=>n+(domain?.facts??[]).reduce((m,g)=>m+g.rows.length,0),0)
     expect(count).toBeLessThanOrEqual(500)
     expect(first.layout.canvasWidth).toBe(initialWidth)
-    expect(prepare).toHaveBeenCalledTimes(mode==='good'?1:mode==='improves'?2:3)
-    if(mode==='improves'||mode==='fallback-improves'){
-      const next=prepare.mock.calls.at(-1)![0].layout.canvasWidth
-      expect(next).toBe(mode==='improves'?1024:880)
-      expect(h.snapshot().layout.canvasWidth).toBe(next)
-    }else expect(h.snapshot().layout.canvasWidth).toBe(initialWidth)
+    expect(prepare.mock.calls.length).toBeLessThanOrEqual(3)
+    const chosen=h.snapshot()
+    const {studioShapeGeometry}=await import('@tmrxjd/platform/tools/build-studio')
+    const actual=studioShapeGeometry(chosen.layout,'landscape')
+    expect(Math.abs(actual.error)).toBeLessThan(.15)
+    expect(chosen.layout.pins.map(pin=>pin.tileId).sort()).toEqual(chosen.layout.order.slice().sort())
+    if(mode==='good'){
+      expect(prepare).toHaveBeenCalledTimes(1)
+      expect(chosen.layout.canvasWidth).toBe(initialWidth)
+    }else if(mode==='improves'||mode==='fallback-improves'){
+      expect(actual.density).toBeGreaterThan(.94)
+    }else expect(actual.density).toBeGreaterThanOrEqual(.75)
     const before=prepare.mock.calls.length
     await h.click(h.componentId('card-color'),{values:['teal']})
     expect(prepare).toHaveBeenCalledTimes(before)
@@ -683,6 +692,22 @@ describe('/build command', () => {
     expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
     expect(h.render).toHaveBeenCalledTimes(2)
     expect(h.componentId('share')).toBeDefined()
+  })
+  it('keeps explicitly selected Cards visible after selecting a named flat-matrix farming export',async()=>{
+    const raw=JSON.parse(await readFile(join(__dirname,'fixtures','build-studio-full-fictional.json'),'utf8'))
+    raw.SlotPresetCardInt=raw.SlotPresetCardInt.flat()
+    raw.SlotPresetCardAssignedBool=raw.SlotPresetCardAssignedBool.flat()
+    const bytes=Buffer.from(JSON.stringify(raw))
+    const h=await harness(true,{readUpload:async()=>bytes},{preset:'0'},false)
+    expect(h.modalData().components.find(x=>x.component.custom_id==='preset')?.component.options).toContainEqual(expect.objectContaining({value:'0',label:'Farming example'}))
+    await h.click(h.componentId('sections'),{values:['labs','modules']})
+    expect(h.menuOptions('sections').find(o=>o.value==='cards')?.default).toBe(false)
+    await h.click(h.componentId('sections'),{values:['labs','modules','cards']})
+    expect(h.snapshot().layout.order.sort()).toEqual(['cards','labs','modules'])
+    expect(h.snapshot().profile.cards?.facts?.filter(group=>group.asset?.kind==='card')).toHaveLength(20)
+    expect(h.menuOptions('sections').filter(o=>o.default).map(o=>o.value).sort()).toEqual(['cards','labs','modules'])
+    expect(h.send).not.toHaveBeenCalled()
+    expect(h.finalize).not.toHaveBeenCalled()
   })
   it('offers all relevant controls in one preview, preserves live multiselection and fits five Discord rows',async()=>{
     const bytes=await readFile(join(__dirname,'fixtures','build-studio-full-fictional.json'))

@@ -13,22 +13,24 @@ New-Item -ItemType Directory -Path $root | Out-Null
 $dest=Join-Path $root '.env.prod.local'
 function Expect-Throws([scriptblock]$Action){$failed=$false;try{&$Action|Out-Null}catch{$failed=$true};if(!$failed){throw 'Expected fail closed'}}
 try {
- $text=New-BuildStudioProductionText $values $base $root
+ $text=New-BuildStudioProductionText $values $base $root '0.14.5'
+ if($text -notmatch '(?m)^BUILD_STUDIO_SDK_VERSION=0\.14\.5$'){throw 'Wrong pinned SDK version'}
+ Expect-Throws {New-BuildStudioProductionText $values $base $root 'latest'}
  if($text -match '(DEV_GUEST|SERVICE_USER_ID|FUNCTION_SESSION|APPWRITE_API_KEY|DISCORD_TOKEN|FUNCTION_URL)='){throw 'Unexpected credential or mode'}
  Write-BuildStudioProtectedOverride $root $text
  if((Get-Content -LiteralPath $dest -Raw) -cne $text){throw 'Failed exact secure write'}
  $values.BUILD_STUDIO_FUNCTION_TOKEN='z'*48
- $updated=New-BuildStudioProductionText $values $base $root
+ $updated=New-BuildStudioProductionText $values $base $root '0.14.5'
  Write-BuildStudioProtectedOverride $root $updated
  if((Get-Content -LiteralPath $dest -Raw) -cne $updated){throw 'Failed exact secure replacement'}
  foreach($key in @('BUILD_STUDIO_PROD_DISCORD_GUILD_IDS','BUILD_STUDIO_PROD_FUNCTION_ID','BUILD_STUDIO_PROD_APPWRITE_ENDPOINT','BUILD_STUDIO_FUNCTION_TOKEN','BUILD_STUDIO_ASSET_REVISION')){
    $bad=$values.Clone();$bad[$key]='invalid'
-   Expect-Throws {New-BuildStudioProductionText $bad $base $root}
+   Expect-Throws {New-BuildStudioProductionText $bad $base $root '0.14.5'}
  }
  $wrongBase=$base.Clone();$wrongBase.CLIENT_ID='1442568481227673666'
- Expect-Throws {New-BuildStudioProductionText $values $wrongBase $root}
+ Expect-Throws {New-BuildStudioProductionText $values $wrongBase $root '0.14.5'}
  $wrongBase=$base.Clone();$wrongBase.BUILD_STUDIO_FUNCTION_TOKEN='fixture'
- Expect-Throws {New-BuildStudioProductionText $values $wrongBase $root}
+ Expect-Throws {New-BuildStudioProductionText $values $wrongBase $root '0.14.5'}
  [IO.File]::WriteAllText($dest,'# existing unrelated override')
  Expect-Throws {Write-BuildStudioProtectedOverride $root $updated}
  if((Get-Content -LiteralPath $dest -Raw) -ne '# existing unrelated override'){throw 'Unmanaged file was changed'}

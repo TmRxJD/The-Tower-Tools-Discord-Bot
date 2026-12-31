@@ -5,9 +5,9 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
-  '@tmrxjd/platform>thetowersdk': 0.14.4
+  '@tmrxjd/platform>thetowersdk': 0.14.5
   '@tmrxjd/platform>@tmrxjd/tracker-languages': 0.1.23
-  thetowersdk: 0.14.4
+  thetowersdk: 0.14.5
   '@tmrxjd/tracker-languages': 0.1.23
   rollup: 4.70.2
 
@@ -22,8 +22,8 @@ importers:
         specifier: ^0.1.97
         version: 0.1.97
       '@tmrxjd/platform':
-        specifier: 0.2.19
-        version: 0.2.19(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))
+        specifier: 0.2.20
+        version: 0.2.20(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))
       '@tmrxjd/tracker-languages':
         specifier: 0.1.23
         version: 0.1.23
@@ -61,8 +61,8 @@ importers:
         specifier: ^5.1.7
         version: 5.1.7
       thetowersdk:
-        specifier: 0.14.4
-        version: 0.14.4
+        specifier: 0.14.5
+        version: 0.14.5
       yaml:
         specifier: 2.8.2
         version: 2.8.2
@@ -939,8 +939,8 @@ packages:
   '@techstark/opencv-js@4.9.0-release.3':
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
-  '@tmrxjd/platform@0.2.19':
-    resolution: {integrity: sha512-bbAOQiDpOesTTmBrn/B6doGMtraQnbxorObV8BUoQMvyyPVYH/UNkkG+cEaqBn4GlLps7YsUglmVPR5td2748w==}
+  '@tmrxjd/platform@0.2.20':
+    resolution: {integrity: sha512-1JV3RC8Dzdy/4fFhxPYwGcqI2uN/SalAYxGNHX3l3JpS9jqiD4lOzaCCmQj99jB7AhF2xwPKr8vulg2pUsAQIw==}
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8
       '@huggingface/transformers': ^3.8.1
@@ -2607,8 +2607,8 @@ packages:
     resolution: {integrity: sha512-tOG/7GyXpFevhXVh8jOPJrmtRpOTsYqUIkVdVooZYJS/z8WhfQUX8RJILmeuJNinGAMSu1veBr4asSHFt5/hng==}
     engines: {node: '>=18'}
 
-  thetowersdk@0.14.4:
-    resolution: {integrity: sha512-NcQPInMsn7Mnl+UewqHhxQ3eguFW+zkn6PBUM+IJyc83OjZrM9kn8F0b8n3V7jX89LSsug6/vf0H/ib97NAKXg==}
+  thetowersdk@0.14.5:
+    resolution: {integrity: sha512-mStnnj+F8qDwXHGyuc6aCBGq7eQtVQjxwhnNZD46XMc9dHDGsKyNXUwAWsVbxDg9oj9jx3CkEjZ5BIrgA/z85g==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -3543,10 +3543,10 @@ snapshots:
   '@techstark/opencv-js@4.9.0-release.3':
     optional: true
 
-  '@tmrxjd/platform@0.2.19(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))':
+  '@tmrxjd/platform@0.2.20(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))':
     dependencies:
       '@tmrxjd/tracker-languages': 0.1.23
-      thetowersdk: 0.14.4
+      thetowersdk: 0.14.5
       zod: 4.6.7
     optionalDependencies:
       '@gutenye/ocr-node': 1.4.8
@@ -5466,7 +5466,7 @@ snapshots:
       minizlib: 3.1.0
       yallist: 5.0.0
 
-  thetowersdk@0.14.4:
+  thetowersdk@0.14.5:
     dependencies:
       zod: 4.6.7
 

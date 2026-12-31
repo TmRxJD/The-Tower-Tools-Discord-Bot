@@ -1,4 +1,4 @@
-import { buildStudioCodesEqual, BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES, BUILD_STUDIO_APPEARANCE_PALETTE, studioSetAppearance } from '@tmrxjd/platform/tools/build-studio'
+import { buildStudioCodesEqual, BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, studioShapeSeedWidth, studioFitBoardShape, BUILD_STUDIO_APPEARANCE_PALETTE, studioSetAppearance } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
 import { EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, SlashCommandBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle, type Attachment, type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from 'discord.js'
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
@@ -12,25 +12,7 @@ import { buildControls, type BuildChoice } from './build-controls'
 import { STUDIO_GAME_BACKGROUNDS } from '@tmrxjd/platform/tools/build-studio/build-studio-background-catalog'
 import type { StudioArtworkBytes,StudioGameArtwork } from '@tmrxjd/platform/tools/build-studio/build-studio-artwork'
 
-const shapes = [{value:'landscape',label:'Landscape',ratio:1.52},{value:'square',label:'Square',ratio:1},{value:'portrait',label:'Portrait',ratio:2/3}] as const
-// The width hint comes from canonical measured pins, not an alternate packer.
-const naturalHeight = (layout:BuildStudioSnapshot['layout']) => Math.max(320,...layout.pins.map(pin=>Math.ceil(pin.y+pin.height+64)))
-const shapeWidth = (layout:BuildStudioSnapshot['layout'],ratio:number,density=1) => {
-  const previous=layout.canvasWidth??1360
-  const ideal=Math.sqrt(previous*naturalHeight(layout)*density*ratio)
-  // Empty poster area is not content. Bias a sparse layout toward a narrower
-  // natural pack, rather than enlarging its gaps to hit the requested aspect.
-  const target=density<.94?Math.min(ideal,previous*.75):ideal
-  const width=Math.max(720,Math.min(3200,Math.round(target/16)*16))
-  // Wide landscape widths use the shared poster choices to avoid narrow tracks.
-  return ratio>1.4&&width>1920 ? STUDIO_POSTER_WIDTH_CHOICES.reduce((best,item)=>Math.abs(item.value-width)<Math.abs(best-width)?item.value:best,3200) : width
-}
-const occupancy=(layout:BuildStudioSnapshot['layout'])=>{
-  const extent=Math.max(1,...layout.pins.map(pin=>pin.y+pin.height))
-  return layout.pins.reduce((n,pin)=>n+pin.width*pin.height,0)/((layout.canvasWidth??1360)*extent)
-}
-const shapeError = (layout:BuildStudioSnapshot['layout'], ratio:number) =>
-  Math.abs(Math.log((layout.canvasWidth??1360)/naturalHeight(layout)/ratio))
+const shapes = [{value:'landscape',label:'Landscape'},{value:'square',label:'Square'},{value:'portrait',label:'Portrait'}] as const
 const factCount = (snapshot:BuildStudioSnapshot) =>
   Object.values(snapshot.profile).reduce((n,domain)=>n+(domain?.facts??[]).reduce((m,group)=>m+group.rows.length,0),0)
 const TTL = 10 * 60_000
@@ -419,35 +401,17 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
           }
           measured={...snapshot,layout:{...snapshot.layout,pins,order,variants,canvasWidth,canvasHeight}}
         }else measured=await renderer.prepare(snapshot,artwork,{targetSchemaVersion:4})
-        // All section combinations get one alternate canonical pack when warranted.
-        // Only a still-sparse result earns one narrower fallback.
+        // Shared shape fitting probes the same canonical renderer, with a
+        // bounded aspect/density tradeoff rather than a competing local packer.
         if(!cached&&fitShape){
-          const ratio=shapes.find(shape=>shape.value===snapshot.layout.orientation)!.ratio
-          const density=occupancy(measured.layout),previousWidth=snapshot.layout.canvasWidth??1360
-          const width=shapeWidth(measured.layout,ratio,density<.94?density:1)
-          if(density<.94||shapeError(measured.layout,ratio)>.12){
-            const {canvasHeight:_height,...layout}=snapshot.layout
-            const measureWidth=(candidate:number)=>renderer.prepare({...snapshot,layout:{...layout,canvasWidth:candidate,pins:[]}},artwork,{targetSchemaVersion:4}).catch(()=>undefined)
-            let alternateWidth=width
-            let alternative=Math.abs(width-previousWidth)/previousWidth>.08?await measureWidth(width):undefined
-            if(density<.94&&(!alternative||occupancy(alternative.layout)<.94)){
-              const fallbackWidth=Math.max(720,Math.round(previousWidth*.65/16)*16)
-              if(fallbackWidth!==width&&Math.abs(fallbackWidth-previousWidth)/previousWidth>.08){
-                const fallback=await measureWidth(fallbackWidth)
-                if(fallback&&(!alternative||occupancy(fallback.layout)>occupancy(alternative.layout))){
-                  alternative=fallback
-                  alternateWidth=fallbackWidth
-                }
-              }
-            }
-            if(alternative&&(density<.94
-              ? occupancy(alternative.layout)>density+.05||occupancy(alternative.layout)>=.94
-              : occupancy(alternative.layout)>=Math.max(.94,density-.05)&&shapeError(alternative.layout,ratio)<shapeError(measured.layout,ratio))){
-              measured=alternative
-              draft.setLayout({...layout,canvasWidth:alternateWidth,pins:[]})
-              snapshot=draft.snapshot()
-              fingerprint=JSON.stringify({snapshot,title,withImages})
-            }
+          const {canvasHeight:_height,...layout}=snapshot.layout
+          const previousWidth=snapshot.layout.canvasWidth??1360
+          const fit=await studioFitBoardShape(measured,snapshot.layout.orientation,previousWidth,candidate=>renderer.prepare({...snapshot,layout:{...layout,canvasWidth:candidate,pins:[]}},artwork,{targetSchemaVersion:4}).catch(()=>undefined))
+          if(fit.measured!==measured){
+            measured=fit.measured
+            draft.setLayout({...layout,canvasWidth:fit.width,pins:[]})
+            snapshot=draft.snapshot()
+            fingerprint=JSON.stringify({snapshot,title,withImages})
           }
         }
         const measuredKey=geometryKey(snapshot,title)
@@ -552,7 +516,7 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
           shapeExplicit=true
           if(layout.orientation===shape.value)return
           const {canvasHeight:_height,...rest}=layout
-          const width=state.preview?shapeWidth(state.preview.snapshot.layout,shape.ratio):layout.canvasWidth??1360
+          const width=state.preview?studioShapeSeedWidth(state.preview.snapshot.layout,shape.value):layout.canvasWidth??1360
           draft.setLayout({...rest,orientation:shape.value,canvasWidth:width,pins:[]})
         }else if(action==='style-toggle'){
           rememberAppearance(layout)
