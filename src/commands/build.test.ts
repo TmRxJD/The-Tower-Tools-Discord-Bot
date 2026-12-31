@@ -111,11 +111,11 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   function modalData(){return (showModal.mock.calls.at(-1)?.[0] as TestModal).toJSON()}
   async function awaitModalSubmit({filter}:{filter:(item:unknown)=>boolean},fromMessage:boolean){
     const modal=modalData()
-    const isUpload=modal.title==='Import build'
+    const isUpload=modal.title==='Import build'||modal.title==='Compare export'
     if(!initialModal&&renameValue===undefined&&!isUpload)throw Error('Test modal canceled')
     const field=modal.components.find(x=>x.component.custom_id==='name')?.component
     const preset=modal.components.find(x=>x.component.custom_id==='preset')?.component
-    const name=initialModal?options.name??field?.value:renameValue
+    const name=initialModal||isUpload?options.name??field?.value:renameValue
     const selection=(initialModal?options.preset:editPreset)??preset?.options?.find(x=>x.default)?.value??'current'
     if(isUpload)initialModal=true;else initialModal=false
     const submitted={customId:modal.custom_id,user:{id:modalActor,username:'Fixture username',globalName:'Fixture global name'},member:{nickname:'Fixture nickname'},guildId,channelId,client,isModalSubmit:()=>true,isButton:()=>false,isStringSelectMenu:()=>false,isUserSelectMenu:()=>false,isRoleSelectMenu:()=>false,isChannelSelectMenu:()=>false,isMentionableSelectMenu:()=>false,isFromMessage:()=>fromMessage,message:{id:message.id},deferUpdate:vi.fn(async()=>{}),reply,editReply,fetchReply:async()=>message,fields:{getTextInputValue:()=>name,getStringSelectValues:()=>[selection],getUploadedFiles:()=>{const file={name:'tool_export.json',size:123};return{size:1,first:()=>file}}}}
@@ -191,47 +191,60 @@ describe('/build command', () => {
     expect(parseBuildPublicAction('build-public:compare:../../bad')).toBeUndefined()
     expect(row.components[2]).toMatchObject({url:'https://fixture.example/builds?code=ABC123'})
   })
-  it('compares one current public build against the invoking viewer’s owned saved build privately',async()=>{
+  it('compares the public reference against only viewer-owned saved facts in one image, with explicit share',async()=>{
     const p=await import('@tmrxjd/platform/tools/build-studio')
     const imported=p.previewBuildStudioToolExport(exportWithDamage(12))
     const draft=p.createStudioDraft({...imported,sdkVersion:'0.14.4'})
     const snap=draft.snapshot(),measured={...snap,layout:{...snap.layout,pins:snap.layout.order.map((tileId,index)=>({tileId,x:0,y:index*114,width:1000,height:100}))}}
-    const frozen=p.freezeStudioDraftTitle(measured,'Shared source')
-    const source={code:'PUB123',snapshot:frozen,pngAvailable:true,publishedAt:'2026-12-29T01:00:00Z',expiresAt:'2099-01-29T01:00:00Z'}
+    const source={code:'PUB123',snapshot:p.freezeStudioDraftTitle(measured,'Shared source'),pngAvailable:true,publishedAt:'2026-12-29T01:00:00Z',expiresAt:'2099-01-29T01:00:00Z'}
     const owned={...source,code:'OWN123',snapshot:p.freezeStudioDraftTitle(measured,'Your saved build')}
-    const readPublicWithCover=vi.fn(async()=>({share:source,png}))
-    const readPublishedWithCover=vi.fn(async()=>({share:owned,png}))
-    const listPublished=vi.fn(async()=>({shares:[p.toBuildStudioShareSummary(owned)],nextCursor:null}))
-    const h=await harness(false,{readPublicWithCover,readPublishedWithCover,listPublished,readPublished:vi.fn(async()=>owned)},{},false,'share','build-public:compare:pub123')
-    await vi.waitFor(()=>expect(h.edits.at(-1)?.embeds?.[1].toJSON().title).toBe('Your build: Your saved build'))
-    const embeds=h.edits.at(-1)?.embeds?.map(x=>x.toJSON())??[]
-    expect(embeds.map(x=>x.title)).toEqual(['Shared build: Shared source','Your build: Your saved build'])
-    expect(embeds.every(x=>x.image?.url.startsWith('attachment://'))).toBe(true)
-    expect(readPublicWithCover).toHaveBeenCalledExactlyOnceWith('PUB123')
+    const readPublic=vi.fn(async()=>source),readPublished=vi.fn(async()=>owned)
+    const listPublished=vi.fn(async()=>({shares:[p.toBuildStudioShareSummary(source),p.toBuildStudioShareSummary(owned)],nextCursor:null}))
+    const compare=vi.fn(async()=>[{boardId:'comparison',png}]),close=vi.fn(async()=>{})
+    const createRenderSession=()=>({compare,prepare:async(snapshot:BuildStudioSnapshot)=>snapshot,render:async()=>[],preview:async()=>[],warmup:async()=>[],close})
+    const h=await harness(false,{readPublic,readPublished,listPublished,createRenderSession},{},false,'share','build-public:compare:pub123')
+    expect(h.edits.at(-1)?.embeds?.map(x=>x.toJSON().title)).toEqual(['Build comparison'])
+    expect(h.edits.at(-1)?.files).toHaveLength(1)
+    expect(readPublic).toHaveBeenCalledExactlyOnceWith('PUB123')
     expect(listPublished).toHaveBeenCalledExactlyOnceWith(owner)
-    expect(readPublishedWithCover).toHaveBeenCalledExactlyOnceWith(owner,'OWN123')
-    expect(h.componentId('create-own')).toBeDefined()
-    expect(h.componentId('share')).toBeUndefined()
+    expect(readPublished).toHaveBeenCalledExactlyOnceWith(owner,'OWN123')
+    expect(compare).toHaveBeenCalledExactlyOnceWith(source.snapshot,owned.snapshot,expect.any(Object))
+    expect(h.componentId('create-own')).toBeUndefined()
+    expect(h.componentLabel('upload')).toBe('Upload Export')
+    expect(h.componentLabel('share')).toBe('Share Comparison')
     expect(h.render).not.toHaveBeenCalled()
     expect(h.finalize).not.toHaveBeenCalled()
     expect(h.send).not.toHaveBeenCalled()
-    const newOwn=await harness(false,{readPublicWithCover,listPublished:async()=>({shares:[],nextCursor:null}),readPublished:async()=>owned},{},false,'share','build-public:compare:PUB123')
-    expect(newOwn.componentId('create-own')).toBeDefined()
-    expect(newOwn.componentId('upload-new')).toBeDefined()
-    await newOwn.click(newOwn.componentId('create-own'))
-    expect(newOwn.componentLabel('share')).toBe('Share Your Build')
-    expect(newOwn.edits.at(-1)?.embeds?.map(x=>x.toJSON().title)).toEqual(['Shared build: Shared source','Your build: My Build - Fixture nickname'])
+    await h.click(h.componentId('share'))
+    expect(h.send).toHaveBeenCalledOnce()
+    expect(h.payload().files).toHaveLength(1)
+    expect(h.finalize).not.toHaveBeenCalled()
+    expect(readPublic).toHaveBeenCalledTimes(2)
+    expect(readPublished).toHaveBeenCalledTimes(2)
+    const revoked=await harness(false,{readPublic,listPublished,readPublished,createRenderSession},{},false,'share','build-public:compare:PUB123')
+    readPublic.mockRejectedValueOnce(Error('revoked'))
+    await revoked.click(revoked.componentId('share'))
+    expect(revoked.send).not.toHaveBeenCalled()
+    expect(revoked.reserveDelivery).not.toHaveBeenCalled()
+    const newOwn=await harness(false,{readPublic,listPublished:async()=>({shares:[],nextCursor:null}),readPublished,createRenderSession},{},false,'share','build-public:compare:PUB123')
+    expect(newOwn.componentId('share')).toBeUndefined()
+    await newOwn.click(newOwn.componentId('upload'))
+    expect(newOwn.showModal).toHaveBeenCalledOnce()
+    expect(newOwn.modalData().title).toBe('Compare export')
+    expect(newOwn.modalData().components.map(x=>x.component.custom_id)).toEqual(['export'])
+    expect(newOwn.componentLabel('share')).toBe('Share Comparison')
     expect(newOwn.finalize).not.toHaveBeenCalled()
     expect(newOwn.send).not.toHaveBeenCalled()
   })
-  it('does not compare revoked or mismatched public sources or a copied foreign message button',async()=>{
-    const readPublicWithCover=vi.fn(async()=>{throw Error('revoked')})
-    const h=await harness(false,{readPublicWithCover,listPublished:vi.fn(async()=>({shares:[],nextCursor:null}))},{},false,'share','build-public:compare:PUB123')
+  it('does not compare revoked or mismatched public sources or copied foreign buttons',async()=>{
+    const readPublic=vi.fn(async()=>{throw Error('revoked')})
+    const createRenderSession=()=>({compare:async()=>[{boardId:'comparison',png}],prepare:async(snapshot:BuildStudioSnapshot)=>snapshot,render:async()=>[],preview:async()=>[],warmup:async()=>[],close:async()=>{}})
+    const h=await harness(false,{readPublic,readPublished:vi.fn(),listPublished:vi.fn(async()=>({shares:[],nextCursor:null})),createRenderSession},{},false,'share','build-public:compare:PUB123')
     expect(h.edits.at(-1)?.content).toBe('This shared build is unavailable.')
     expect(h.send).not.toHaveBeenCalled()
-    const copied=await harness(false,{readPublicWithCover},{publicAuthor:otherGuildId},false,'share','build-public:compare:PUB123')
+    const copied=await harness(false,{readPublic},{publicAuthor:otherGuildId},false,'share','build-public:compare:PUB123')
     expect(copied.edits.at(-1)?.content).toBe('Build collages are unavailable here.')
-    expect(readPublicWithCover).toHaveBeenCalledTimes(1)
+    expect(readPublic).toHaveBeenCalledTimes(1)
   })
   it('routes the persistent Create Build button into the existing preset/name workflow and native upload fallback',async()=>{
     const h=await harness(false,{},{},false,'create','build-public:create')
@@ -240,12 +253,12 @@ describe('/build command', () => {
     expect(h.componentId('share')).toBeDefined()
     expect(h.componentId('upload-new')).toBeDefined()
     await h.click(h.componentId('upload-new'))
-    expect(h.showModal).toHaveBeenCalledTimes(3)
+    expect(h.showModal).toHaveBeenCalledTimes(2)
     expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
     expect(h.send).not.toHaveBeenCalled()
     const upload=await harness(false,{latest:async()=>undefined},{},false,'create','build-public:create')
-    expect(upload.showModal).toHaveBeenCalledTimes(2)
-    expect(upload.modalData().title).toBe('Build settings')
+    expect(upload.showModal).toHaveBeenCalledTimes(1)
+    expect(upload.modalData().title).toBe('Import build')
     expect(upload.dependencies.readUpload).toHaveBeenCalledOnce()
     expect(upload.componentId('share')).toBeDefined()
     expect(upload.send).not.toHaveBeenCalled()

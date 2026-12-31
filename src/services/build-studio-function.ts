@@ -111,6 +111,7 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       return buildStudioBotOwnerResponseSchema.parse(await command({ action: 'bot-owner', discordUserId })).ownerId
     },
     read,
+    readPublic,
     async list(discordUserId: string, cursor?: string) {
       return buildStudioShareListResponseSchema.parse(await command({ action: 'bot-list', discordUserId, ...(cursor ? { cursor } : {}) }))
     },
