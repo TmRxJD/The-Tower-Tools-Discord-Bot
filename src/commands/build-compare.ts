@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, type ButtonInteraction, type ModalSubmitInteraction } from 'discord.js'
+import { EmbedBuilder, escapeMarkdown, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, type ButtonInteraction, type ModalSubmitInteraction } from 'discord.js'
 import { buildStudioCodesEqual, type BuildStudioImportPresetDomain, type BuildStudioShare, type BuildStudioSnapshot, type StudioCanonicalRender } from '@tmrxjd/platform/tools/build-studio'
 import type { ToolsBotClient } from '../core/tools-bot-client'
-import { buildShareChannel, buildStudioDiscordMedia } from '../services/build-studio-adapter'
+import { buildShareChannel, buildStudioDiscordMedia, type BuildPublicAttribution } from '../services/build-studio-adapter'
 import { readBuildExportAttachment } from '../services/build-studio-adapter-source'
 import { buildControls, type BuildChoice } from './build-controls'
 import type { BuildCommandRuntime, BuildComparisonOptions } from './build'
@@ -17,7 +17,7 @@ const same=(one:BuildStudioShare,two:BuildStudioShare)=>buildStudioCodesEqual(on
 const hash=(value:Uint8Array|string)=>createHash('sha256').update(value).digest('hex')
 
 /** Public reference + private viewer target. Neither source is ever published or edited. */
-export async function executeBuildComparison(command:ButtonInteraction,dependencies:BuildCommandRuntime,code:string){
+export async function executeBuildComparison(command:ButtonInteraction,dependencies:BuildCommandRuntime,code:string,attribution?:BuildPublicAttribution){
   const actor=command.user.id,destination=command.guildId+'/'+command.channelId
   const registry=(command.client as ToolsBotClient).scopedInteractionSessions
   const sessionId=randomUUID()
@@ -35,7 +35,11 @@ export async function executeBuildComparison(command:ButtonInteraction,dependenc
   let selectedSections:string[]|undefined,sectionChoices:BuildChoice[]=[],images:RendererOutput=[]
   let shownImage:Uint8Array|undefined
   let controls:ReturnType<typeof buildControls>,revision=0,active=false,closed=false,editing=false
-  const comparisonOptions=():BuildComparisonOptions=>({left:source.snapshot.boards?.[0]?.name??'Shared build',right:owned?.snapshot.boards?.[0]?.name??(preset==='current'?'Your current loadout':presets[Number(preset)]?.title??'Your build'),sections:selectedSections})
+  const sourceTitle=()=>source.snapshot.boards?.[0]?.name??'Build collage'
+  const targetTitle=()=>owned?.snapshot.boards?.[0]?.name??(preset==='current'?'Your current loadout':presets[Number(preset)]?.title??'Your build')
+  const sourceMention=()=>attribution?'<@'+attribution.id+">’s **"+escapeMarkdown(sourceTitle())+'**':'**'+escapeMarkdown(sourceTitle())+'**'
+  const comparisonText=()=>sourceMention()+' vs. **'+escapeMarkdown(targetTitle())+'**'
+  const comparisonOptions=():BuildComparisonOptions=>({left:attribution?.name?attribution.name+'’s '+sourceTitle():sourceTitle(),right:targetTitle(),sections:selectedSections})
   async function list(cursorValue?:string){
     const result=await dependencies.listPublished!(actor,cursorValue)
     cursor=cursorValue;nextCursor=result.nextCursor
@@ -100,7 +104,7 @@ export async function executeBuildComparison(command:ButtonInteraction,dependenc
     controls=buildControls('build:'+sessionId+':'+(++revision),{choices:savedChoices.map(x=>({...x,selected:x.id===selectedCode})),picker:'Compare with a saved build',menus,buttons})
     const media=buildStudioDiscordMedia(images)
     const embed=media.embeds[0]??new EmbedBuilder()
-    embed.setColor(0x27c4db).setTitle('Build comparison').setDescription(images.length?'Shared build vs. your build. Share Comparison posts only this image.':'Choose your saved build or upload an export to compare with '+(source.snapshot.boards?.[0]?.name??'the shared build')+'.')
+    embed.setColor(0x27c4db).setTitle('Build comparison').setDescription(images.length?comparisonText()+'\nShare Comparison posts only this image.':'Choose your saved build or upload an export to compare with '+sourceMention()+'.')
     const replace=shownImage!==images[0]?.png
     shownImage=images[0]?.png
     return {content:note,components:controls.rows,...(replace?{files:media.files,attachments:[]}:{}),embeds:[embed],allowedMentions:{parse:[] as never[]}}
@@ -167,7 +171,7 @@ export async function executeBuildComparison(command:ButtonInteraction,dependenc
           if(!await dependencies.reserveDelivery(key,destination)){note='This comparison was already attempted.';return}
           const rechecked=await buildShareChannel(command.client,actor,destination)
           if(!rechecked||dependencies.allowDeliveryDestination?.(destination)===false)throw Error('Destination unavailable')
-          const media=buildStudioDiscordMedia(images),embed=media.embeds[0]!.setTitle('Build comparison').setColor(0x27c4db).setFooter({text:'Made with The Tower Run Tracker Build Studio\nUse /build to create a collage.'})
+          const media=buildStudioDiscordMedia(images),embed=media.embeds[0]!.setTitle('Build comparison').setDescription(comparisonText()).setColor(0x27c4db).setFooter({text:'Made with The Tower Run Tracker Build Studio\nUse /build to create a collage.'})
           try{await rechecked.send({files:media.files,embeds:[embed],allowedMentions:{parse:[]},nonce:hash(key).slice(0,25),enforceNonce:true})}
           catch{note='Could not confirm this post. Check the channel before trying again.';return}
           note='Comparison shared in this channel.'

@@ -51,15 +51,37 @@ export async function buildShareChannel(client:Client,actor:string,destination:s
 }
 
 export const BUILD_PUBLIC_ACTION_PREFIX='build-public:'
-export function parseBuildPublicAction(customId:string):{action:'create'}|{action:'compare';code:string}|undefined{
+export function parseBuildPublicAction(customId:string):{action:'create'}|{action:'compare';code:string;sharerId?:string}|undefined{
   if(customId===BUILD_PUBLIC_ACTION_PREFIX+'create')return{action:'create'}
-  const match=/^build-public:compare:(.+)$/.exec(customId),parsed=buildStudioCodeSchema.safeParse(match?.[1])
-  return parsed.success?{action:'compare',code:normalizeBuildStudioCode(parsed.data)}:undefined
+  const match=/^build-public:compare:([^:]+)(?::(\d{17,20}))?$/.exec(customId),parsed=buildStudioCodeSchema.safeParse(match?.[1])
+  return parsed.success?{action:'compare',code:normalizeBuildStudioCode(parsed.data),...(match?.[2]?{sharerId:match[2]}:{})}:undefined
 }
-export function buildStudioPublicActions(siteBaseUrl:string,code:string){
+export type BuildPublicAttribution={id:string;name?:string}
+/** Called only after verifying this is the bot-authored, scoped public share.
+ * New button IDs carry the authenticated actor. Older shares use only our
+ * exact Discord CDN avatar path, never a guessed user or in-game profile. */
+export function buildPublicAttribution(sharerId:string|undefined,embed:{author?:{name?:string}|null;thumbnail?:{url?:string}|null}|undefined,guildId:string):BuildPublicAttribution|undefined{
+  const suffix=' shared a build'
+  const display=embed?.author?.name?.endsWith(suffix)?embed.author.name.slice(0,-suffix.length):undefined
+  let avatarId:string|undefined
+  if(display&&embed?.thumbnail?.url){
+    try{
+      const url=new URL(embed.thumbnail.url)
+      if(url.origin==='https://cdn.discordapp.com'&&!url.username&&!url.password&&!url.hash){
+        const direct=/^\/avatars\/(\d{17,20})\/[^/]+\.(?:png|webp|jpg|gif)$/i.exec(url.pathname)
+        const guild=/^\/guilds\/(\d{17,20})\/users\/(\d{17,20})\/avatars\/[^/]+\.(?:png|webp|jpg|gif)$/i.exec(url.pathname)
+        avatarId=direct?.[1]??(guild?.[1]===guildId?guild[2]:undefined)
+      }
+    }catch{/* Default or invalid avatars cannot identify a user. */}
+  }
+  const id=sharerId&&snowflake.test(sharerId)?sharerId:avatarId
+  if(!id||sharerId&&avatarId&&sharerId!==avatarId)return undefined
+  return {id,...(display?{name:display}:{})}
+}
+export function buildStudioPublicActions(siteBaseUrl:string,code:string,sharerId?:string){
   const normalized=normalizeBuildStudioCode(buildStudioCodeSchema.parse(code))
   return new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder().setCustomId(BUILD_PUBLIC_ACTION_PREFIX+'compare:'+normalized).setLabel('Compare').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(BUILD_PUBLIC_ACTION_PREFIX+'compare:'+normalized+(sharerId&&snowflake.test(sharerId)?':'+sharerId:'')).setLabel('Compare').setStyle(ButtonStyle.Primary),
     new ButtonBuilder().setCustomId(BUILD_PUBLIC_ACTION_PREFIX+'create').setLabel('Create Build').setStyle(ButtonStyle.Secondary),
     new ButtonBuilder().setURL(buildStudioSharePageUrl(siteBaseUrl,normalized)).setLabel('Go to Website').setStyle(ButtonStyle.Link),
   )
@@ -132,7 +154,7 @@ export function createBuildDiscordDelivery(input: {
       if(avatar)first.setThumbnail(avatar)
       if (share.snapshot.preset !== 'custom') first.addFields({ name: 'Preset', value: share.snapshot.preset, inline: true })
       await channel.send({
-        files: media.files, embeds: media.embeds.length ? media.embeds : [first], components:[buildStudioPublicActions(input.siteBaseUrl,share.code)],
+        files: media.files, embeds: media.embeds.length ? media.embeds : [first], components:[buildStudioPublicActions(input.siteBaseUrl,share.code,member.id)],
         content: url,
         allowedMentions: { parse: [] },
         nonce: digest(key).slice(0, 25),

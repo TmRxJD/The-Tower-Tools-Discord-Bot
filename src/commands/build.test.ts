@@ -6,7 +6,7 @@ import { getLabResearchCatalog } from 'thetowersdk/data'
 import { describe, expect, it, vi } from 'vitest'
 import type { BuildStudioSnapshot } from '@tmrxjd/platform/tools/build-studio'
 import { ScopedInteractionSessionRegistry } from '../core/scoped-interaction-session-registry'
-import { createBuildShareReservation, parseBuildPublicAction, buildStudioPublicActions } from '../services/build-studio-adapter'
+import { createBuildShareReservation, parseBuildPublicAction, buildStudioPublicActions, buildPublicAttribution } from '../services/build-studio-adapter'
 import { loadCanonicalClient } from '../services/build-studio-runtime'
 import { buildControls } from './build-controls'
 import { createBuildCommand, handleBuildPublicButton, type BuildCommandRuntime } from './build'
@@ -147,7 +147,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   }
   const module = await import('@tmrxjd/platform/tools/build-studio')
   expect(module.previewBuildStudioToolExport(latest).profile.labs).toBeDefined()
-  if(publicAction)await handleBuildPublicButton({...interaction,customId:publicAction,message:{id:'public-message',author:{id:options.publicAuthor??botId}}} as unknown as ButtonInteraction,()=>dependencies)
+  if(publicAction)await handleBuildPublicButton({...interaction,customId:publicAction,message:{id:'public-message',author:{id:options.publicAuthor??botId},embeds:options.publicSharer?[{author:{name:'JD shared a build'},thumbnail:{url:'https://cdn.discordapp.com/avatars/'+options.publicSharer+'/fixture.png'}}]:[]}} as unknown as ButtonInteraction,()=>dependencies)
   else await createBuildCommand(() => dependencies).execute(interaction as unknown as ChatInputCommandInteraction)
   function getComponent(action: string) {
     return edits.at(-1)?.components?.flatMap(row => row.toJSON().components).find(component => component.custom_id.endsWith(':' + action))
@@ -188,6 +188,16 @@ describe('/build command', () => {
     expect(row.components.map(x=>'label'in x?x.label:undefined)).toEqual(['Compare','Create Build','Go to Website'])
     expect(parseBuildPublicAction('build-public:compare:abc123')).toEqual({action:'compare',code:'ABC123'})
     expect(parseBuildPublicAction('build-public:create')).toEqual({action:'create'})
+    const attributed=buildStudioPublicActions('https://fixture.example','aBc123',owner).toJSON()
+    const compareButton=attributed.components[0]
+    if(!('custom_id'in compareButton))throw Error('Missing comparison button')
+    expect(parseBuildPublicAction(compareButton.custom_id)).toEqual({action:'compare',code:'ABC123',sharerId:owner})
+    const embed={author:{name:'JD shared a build'},thumbnail:{url:'https://cdn.discordapp.com/avatars/'+owner+'/fixture.png'}}
+    expect(buildPublicAttribution(undefined,embed,guildId)).toEqual({id:owner,name:'JD'})
+    expect(buildPublicAttribution(otherGuildId,embed,guildId)).toBeUndefined()
+    expect(buildPublicAttribution(undefined,{...embed,thumbnail:{url:'https://cdn.discordapp.com/embed/avatars/1.png'}},guildId)).toBeUndefined()
+    expect(buildPublicAttribution(undefined,{...embed,thumbnail:{url:'https://untrusted.example/avatars/'+owner+'/fixture.png'}},guildId)).toBeUndefined()
+    expect(buildPublicAttribution(undefined,{...embed,thumbnail:{url:'https://cdn.discordapp.com/guilds/'+otherGuildId+'/users/'+owner+'/avatars/fixture.png'}},guildId)).toBeUndefined()
     expect(parseBuildPublicAction('build-public:compare:../../bad')).toBeUndefined()
     expect(row.components[2]).toMatchObject({url:'https://fixture.example/builds?code=ABC123'})
   })
@@ -202,13 +212,15 @@ describe('/build command', () => {
     const listPublished=vi.fn(async()=>({shares:[p.toBuildStudioShareSummary(source),p.toBuildStudioShareSummary(owned)],nextCursor:null}))
     const compare=vi.fn(async()=>[{boardId:'comparison',png}]),close=vi.fn(async()=>{})
     const createRenderSession=()=>({compare,prepare:async(snapshot:BuildStudioSnapshot)=>snapshot,render:async()=>[],preview:async()=>[],warmup:async()=>[],close})
-    const h=await harness(false,{readPublic,readPublished,listPublished,createRenderSession},{},false,'share','build-public:compare:pub123')
+    const h=await harness(false,{readPublic,readPublished,listPublished,createRenderSession},{publicSharer:otherGuildId},false,'share','build-public:compare:pub123:'+otherGuildId)
     expect(h.edits.at(-1)?.embeds?.map(x=>x.toJSON().title)).toEqual(['Build comparison'])
     expect(h.edits.at(-1)?.files).toHaveLength(1)
     expect(readPublic).toHaveBeenCalledExactlyOnceWith('PUB123')
     expect(listPublished).toHaveBeenCalledExactlyOnceWith(owner)
     expect(readPublished).toHaveBeenCalledExactlyOnceWith(owner,'OWN123')
-    expect(compare).toHaveBeenCalledExactlyOnceWith(source.snapshot,owned.snapshot,expect.any(Object))
+    expect(compare).toHaveBeenCalledExactlyOnceWith(source.snapshot,owned.snapshot,expect.objectContaining({left:'JD’s Shared source',right:'Your saved build'}))
+    expect(h.edits.at(-1)?.embeds?.[0].toJSON().description).toContain('<@'+otherGuildId+'>’s **Shared source**')
+    expect(h.edits.at(-1)).toMatchObject({allowedMentions:{parse:[]}})
     expect(h.componentId('create-own')).toBeUndefined()
     expect(h.componentLabel('upload')).toBe('Upload Export')
     expect(h.menuOptions().find(o=>o.default)?.label).toBe('Your saved build - OWN123')
@@ -219,6 +231,8 @@ describe('/build command', () => {
     await h.click(h.componentId('share'))
     expect(h.send).toHaveBeenCalledOnce()
     expect(h.payload().files).toHaveLength(1)
+    expect(h.payload().embeds?.[0].toJSON().description).toContain('<@'+otherGuildId+'>’s **Shared source**')
+    expect(h.payload()).toMatchObject({allowedMentions:{parse:[]}})
     expect(h.finalize).not.toHaveBeenCalled()
     expect(readPublic).toHaveBeenCalledTimes(2)
     expect(readPublished).toHaveBeenCalledTimes(2)

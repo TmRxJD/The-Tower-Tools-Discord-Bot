@@ -4,7 +4,7 @@ import { EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuild
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
 import type { CommandModule } from '../core/command-types'
 import type { ToolsBotClient } from '../core/tools-bot-client'
-import { buildStudioDiscordMedia, createBuildDiscordDelivery, isBuildGuildAllowed, parseBuildPublicAction } from '../services/build-studio-adapter'
+import { buildStudioDiscordMedia, buildPublicAttribution, createBuildDiscordDelivery, isBuildGuildAllowed, parseBuildPublicAction } from '../services/build-studio-adapter'
 import { BuildExportAttachmentError, readBuildExportAttachment } from '../services/build-studio-adapter-source'
 import { logger } from '../core/logger'
 import { executeBuildComparison } from './build-compare'
@@ -88,7 +88,7 @@ export async function handleBuildPublicButton(interaction:ButtonInteraction,getR
   if(!action||!dependencies||!interaction.client.user||interaction.message.author.id!==interaction.client.user.id||!isBuildGuildAllowed(interaction.guildId,dependencies.allowedGuildId,dependencies.allowedGuildIds)||!interaction.guildId||!interaction.channelId){
     await interaction.reply({content:'Build collages are unavailable here.',flags:MessageFlags.Ephemeral});return
   }
-  return action.action==='compare'?executeBuildComparison(interaction,dependencies,action.code):executeBuildEntry(interaction,dependencies,{operation:'create',allowUpload:true})
+  return action.action==='compare'?executeBuildComparison(interaction,dependencies,action.code,buildPublicAttribution(action.sharerId,interaction.message.embeds?.[0],interaction.guildId)):executeBuildEntry(interaction,dependencies,{operation:'create',allowUpload:true})
 }
 
 async function executeBuildEntry(command:BuildEntryInteraction,dependencies:BuildCommandRuntime|undefined,entry:BuildEntry){
