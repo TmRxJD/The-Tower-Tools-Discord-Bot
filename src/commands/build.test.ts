@@ -245,12 +245,14 @@ describe('/build command', () => {
     expect(h.snapshot().boards?.[0].name).toBe('My Build - Fixture nickname')
     expect(h.componentId('share')).toBeDefined()
   })
-  it('opens the preset/name modal directly and Back to Edit preserves the same preview choices',async()=>{
+  it('opens the preset/name modal directly and Edit preserves the same preview choices',async()=>{
     const source=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),VersionNumber:1330,ModuleInventory:[],CardLevel:[7,7,7],CardCount:[80,80,80],CardUnlocked:[true,true,true],CardActive:[true,true,false],PresetName:['Farming example'],CurrentPreset:0,SlotPresetCardInt:[[0,1]],SlotPresetCardAssignedBool:[[true,true]]}))
     const h=await harness(true,{readUpload:async()=>source},{preset:'0'},false)
     expect(h.modalData().components[0].component.options?.map(option=>option.label)).toEqual(['Current loadout','Farming example'])
     expect(h.modalData().components[1].component).toMatchObject({value:'My Build - Fixture nickname',max_length:48})
     await h.click(h.componentId('card-color'),{values:['teal']})
+    expect(h.componentLabel('edit')).toBe('Edit')
+    expect(h.edits.at(-1)?.components?.at(-1)?.toJSON().components.map(component=>component.label)).toEqual(['Edit','Style: Solid','Share'])
     h.setRename('My farming build')
     await h.click(h.componentId('edit'))
     expect(h.modalData().title).toBe('Build settings')

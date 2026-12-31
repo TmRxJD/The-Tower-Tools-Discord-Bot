@@ -313,7 +313,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             if(previousExistingCursors.length)buttons.push({id:'existing-prev',title:'Previous builds'})
             if(nextExistingCursor)buttons.push({id:'existing-next',title:'More builds'})
           }
-          if(existingShare&&savedFactory&&existingShare.snapshot.schemaVersion>=3)buttons.push({id:'edit-saved',title:(existingShare.snapshot.boards?.length??1)>1?'Edit as one board':'Edit'})
+          if(existingShare&&savedFactory&&existingShare.snapshot.schemaVersion>=3)buttons.unshift({id:'edit-saved',title:(existingShare.snapshot.boards?.length??1)>1?'Edit as one board':'Edit'})
           buttons.push({id:'share',title:'Share',success:true})
         }else{
           title='Build preview'
@@ -328,7 +328,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           }else{
             menus.push({id:'card-color',title:'Card color',choices:BUILD_STUDIO_APPEARANCE_PALETTE.map(item=>({id:item.id,title:item.name,selected:layout.cardColor===item.value}))})
           }
-          buttons.unshift({id:'style-toggle',title:layout.surface==='glass'?'Style: Glass':'Style: Solid'},{id:'edit',title:'Back to Edit'})
+          buttons.unshift({id:'edit',title:'Edit'},{id:'style-toggle',title:layout.surface==='glass'?'Style: Glass':'Style: Solid'})
           if(state.screen==='preview'&&!needsReplacement)buttons.push({id:'share',title:'Share',success:true})
           else if(state.screen!=='preview')buttons.push({id:'preview',title:'Retry preview',primary:true},{id:'link',title:'Preview link only'})
         }
