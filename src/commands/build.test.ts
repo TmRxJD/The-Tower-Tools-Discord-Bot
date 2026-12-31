@@ -255,12 +255,12 @@ describe('/build command', () => {
     expect(h.snapshot().layout.canvasWidth).toBe(2560)
     expect(h.render).toHaveBeenCalledOnce()
   })
-  it.each(['improves','good','still-sparse'] as const)('fits a low-fact default layout only when beneficial (%s)',async(mode)=>{
+  it.each(['improves','good','still-sparse','fallback-improves'] as const)('fits a low-fact default layout only when beneficial (%s)',async(mode)=>{
     const initialWidth=1360
     const prepare=vi.fn(async(snapshot:BuildStudioSnapshot)=>{
       const width=snapshot.layout.canvasWidth!
       const poor=mode!=='good'&&width===initialWidth
-      const remainingGap=mode==='still-sparse'&&width!==initialWidth
+      const remainingGap=(mode==='still-sparse'||mode==='fallback-improves'&&width!==880)&&width!==initialWidth
       const height=Math.round(width/1.52)-64
       const perTile=Math.floor(height/snapshot.layout.order.length)
       return {...snapshot,layout:{...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({
@@ -272,10 +272,10 @@ describe('/build command', () => {
     const count=Object.values(first.profile).reduce((n,domain)=>n+(domain?.facts??[]).reduce((m,g)=>m+g.rows.length,0),0)
     expect(count).toBeLessThanOrEqual(500)
     expect(first.layout.canvasWidth).toBe(initialWidth)
-    expect(prepare).toHaveBeenCalledTimes(mode==='good'?1:2)
-    if(mode==='improves'){
-      const next=prepare.mock.calls[1][0].layout.canvasWidth
-      expect(next).toBe(1024)
+    expect(prepare).toHaveBeenCalledTimes(mode==='good'?1:mode==='improves'?2:3)
+    if(mode==='improves'||mode==='fallback-improves'){
+      const next=prepare.mock.calls.at(-1)![0].layout.canvasWidth
+      expect(next).toBe(mode==='improves'?1024:880)
       expect(h.snapshot().layout.canvasWidth).toBe(next)
     }else expect(h.snapshot().layout.canvasWidth).toBe(initialWidth)
     const before=prepare.mock.calls.length

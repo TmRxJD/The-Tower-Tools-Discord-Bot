@@ -329,20 +329,32 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           const {pins,order,variants,canvasWidth,canvasHeight}=cached
           measured={...snapshot,layout:{...snapshot.layout,pins,order,variants,canvasWidth,canvasHeight}}
         }else measured=await renderer.prepare(snapshot,artwork,{targetSchemaVersion:4})
-        // All section combinations and explicit shape changes get at most one additional
-        // canonical pack. Choose the closer natural frame, never pad a giant band.
+        // All section combinations get one alternate canonical pack when warranted.
+        // Only a still-sparse result earns one narrower fallback.
         if(!cached&&fitShape){
           const ratio=shapes.find(shape=>shape.value===snapshot.layout.orientation)!.ratio
           const density=occupancy(measured.layout),previousWidth=snapshot.layout.canvasWidth??1360
           const width=shapeWidth(measured.layout,ratio,density<.94?density:1)
-          if((density<.94||shapeError(measured.layout,ratio)>.12)&&Math.abs(width-previousWidth)/previousWidth>.08){
+          if(density<.94||shapeError(measured.layout,ratio)>.12){
             const {canvasHeight:_height,...layout}=snapshot.layout
-            const alternative=await renderer.prepare({...snapshot,layout:{...layout,canvasWidth:width,pins:[]}},artwork,{targetSchemaVersion:4}).catch(()=>undefined)
+            const measureWidth=(candidate:number)=>renderer.prepare({...snapshot,layout:{...layout,canvasWidth:candidate,pins:[]}},artwork,{targetSchemaVersion:4}).catch(()=>undefined)
+            let alternateWidth=width
+            let alternative=Math.abs(width-previousWidth)/previousWidth>.08?await measureWidth(width):undefined
+            if(density<.94&&(!alternative||occupancy(alternative.layout)<.94)){
+              const fallbackWidth=Math.max(720,Math.round(previousWidth*.65/16)*16)
+              if(fallbackWidth!==width&&Math.abs(fallbackWidth-previousWidth)/previousWidth>.08){
+                const fallback=await measureWidth(fallbackWidth)
+                if(fallback&&(!alternative||occupancy(fallback.layout)>occupancy(alternative.layout))){
+                  alternative=fallback
+                  alternateWidth=fallbackWidth
+                }
+              }
+            }
             if(alternative&&(density<.94
               ? occupancy(alternative.layout)>density+.05||occupancy(alternative.layout)>=.94
               : occupancy(alternative.layout)>=Math.max(.94,density-.05)&&shapeError(alternative.layout,ratio)<shapeError(measured.layout,ratio))){
               measured=alternative
-              draft.setLayout({...layout,canvasWidth:width,pins:[]})
+              draft.setLayout({...layout,canvasWidth:alternateWidth,pins:[]})
               snapshot=draft.snapshot()
               fingerprint=JSON.stringify({snapshot,title,withImages})
             }
