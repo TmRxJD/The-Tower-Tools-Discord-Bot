@@ -54,6 +54,7 @@ function Write-BuildStudioProtectedOverride([string]$Root,[string]$Text) {
         }
     }
     $temp = Join-Path $Root ('.env.prod.local.build-studio-' + [Guid]::NewGuid().ToString('N') + '.tmp')
+    $backup = $temp + '.previous'
     try {
         # Create an empty file first; never write the bearer through inherited ACLs.
         [IO.File]::WriteAllBytes($temp,[byte[]]@())
@@ -72,7 +73,8 @@ function Write-BuildStudioProtectedOverride([string]$Root,[string]$Text) {
             throw 'Could not verify restrictive Build Studio override ACL.'
         }
         [IO.File]::WriteAllText($temp,$Text,[Text.UTF8Encoding]::new($false))
-        [IO.File]::Move($temp,$target,$true)
+        if (Test-Path -LiteralPath $target) { [IO.File]::Replace($temp,$target,$backup) }
+        else { [IO.File]::Move($temp,$target) }
         $finalAcl=Get-Acl -LiteralPath $target
         $finalRules=@($finalAcl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]))
         if(!$finalAcl.AreAccessRulesProtected -or $finalRules.Count -ne $allowed.Count -or @($finalRules | Where-Object {$_.IsInherited -or $_.IdentityReference.Value -notin $allowed}).Count -ne 0) {
@@ -80,6 +82,7 @@ function Write-BuildStudioProtectedOverride([string]$Root,[string]$Text) {
         }
     } finally {
         if(Test-Path -LiteralPath $temp){Remove-Item -LiteralPath $temp -Force}
+        if(Test-Path -LiteralPath $backup){Remove-Item -LiteralPath $backup -Force}
     }
 }
 

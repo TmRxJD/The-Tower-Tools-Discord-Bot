@@ -91,12 +91,12 @@ jobs:
 
       - name: Test Build Studio production staging policy
         if: vars.BUILD_STUDIO_PROD_ENABLED == '1'
-        shell: pwsh
+        shell: powershell
         run: ./scripts/stage-build-studio-prod-env.test.ps1
 
       - name: Stage approved Build Studio production configuration
         if: vars.BUILD_STUDIO_PROD_ENABLED == '1'
-        shell: pwsh
+        shell: powershell
         env:
           BUILD_STUDIO_PROD_ENABLED: ${{ vars.BUILD_STUDIO_PROD_ENABLED }}
           BUILD_STUDIO_PROD_SDK_ONLY: ${{ vars.BUILD_STUDIO_PROD_SDK_ONLY }}
