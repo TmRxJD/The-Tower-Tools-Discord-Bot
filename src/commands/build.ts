@@ -1,4 +1,4 @@
-import { buildStudioCodesEqual, BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES } from '@tmrxjd/platform/tools/build-studio'
+import { buildStudioCodesEqual, BUILD_STUDIO_DEFAULT_GLASS_OPACITY, studioDefaultPosterWidth, STUDIO_POSTER_WIDTH_CHOICES, BUILD_STUDIO_APPEARANCE_PALETTE, studioSetAppearance } from '@tmrxjd/platform/tools/build-studio'
 import { randomUUID } from 'node:crypto'
 import { EmbedBuilder, MessageFlags, SlashCommandBuilder, type Attachment, type ChatInputCommandInteraction } from 'discord.js'
 import type { BuildStudioImportPresetDomain, BuildStudioSnapshot, StudioCanonicalRender, StudioDelivery, StudioPreview, StudioPublicationBackend, BuildStudioShare, BuildStudioShareSummary } from '@tmrxjd/platform/tools/build-studio'
@@ -108,6 +108,9 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       let shapeExplicit=false
       let lastSettingsContent:string|undefined
       let selectedPreset = 'current'
+      let rememberedSolidColor:string|undefined
+      let rememberedGlass:Pick<BuildStudioSnapshot['layout'],'background'|'backgroundColor'|'cardColor'|'glassOpacity'>={}
+      let rememberedGlassPage=0
       let presetChoices: {title:string;values:Partial<Record<BuildStudioImportPresetDomain,string>>}[] = []
 
       if (operation === 'create') {
@@ -149,6 +152,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           }
         }
         presetChoices = [...presetsByName.values()].slice(0, 24)
+        draft.setLayout(studioSetAppearance(draft.snapshot().layout,{surface:'solid'}))
+        rememberedSolidColor=draft.snapshot().layout.cardColor
         adjustWidth()
         await command.editReply('Preparing your preview.')
       } else if (operation === 'share') {
@@ -221,6 +226,19 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         if(!values.length||new Set(values).size!==values.length||values.some(id=>!known.has(id)))throw new Error('Invalid sections.')
         draft.setCards(values);adjustWidth()
       }
+      function glassChoices(layout:BuildStudioSnapshot['layout']):BuildChoice[]{
+        const image=layout.background?.image,selectedId=image&&'assetId'in image?image.assetId:undefined
+        return [
+          ...(renderer.gameBackground?STUDIO_GAME_BACKGROUNDS.map(item=>({id:item.id,title:item.label,selected:item.id===selectedId})):[]),
+          ...BUILD_STUDIO_APPEARANCE_PALETTE.map(item=>({id:'color:'+item.id,title:'Color: '+item.name,selected:!image&&layout.backgroundColor===item.value})),
+        ]
+      }
+      function rememberAppearance(layout:BuildStudioSnapshot['layout']){
+        if(layout.surface==='glass'){
+          rememberedGlass={background:layout.background,backgroundColor:layout.backgroundColor,cardColor:layout.cardColor,glassOpacity:layout.glassOpacity}
+          rememberedGlassPage=backgroundPage
+        }else rememberedSolidColor=layout.cardColor
+      }
       function view(note?: string,keepRevision=false) {
         const buttons: Parameters<typeof buildControls>[1]['buttons'] = []
         const menus:NonNullable<Parameters<typeof buildControls>[1]['menus']>=[]
@@ -247,14 +265,15 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if(presetChoices.length)menus.push({id:'preset',title:'Preset',choices:[{id:'current',title:'Current loadout',selected:selectedPreset==='current'},...presetChoices.map((item,index)=>({id:String(index),title:item.title,selected:selectedPreset===String(index)}))]})
           if(cards.length>1)menus.push({id:'sections',title:'Sections',choices:cards,multiple:true})
           menus.push({id:'shape',title:'Board shape',choices:shapes.map(item=>({id:item.value,title:item.label,selected:layout.orientation===item.value}))})
-          if(renderer.gameBackground){
-            const image=layout.background?.image,selectedId=image&&'assetId'in image?image.assetId:undefined
-            const backgrounds=STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24)
-            menus.push({id:'background',title:'Background',choices:[{id:'none',title:'No background',selected:!image},...backgrounds.map(item=>({id:item.id,title:item.label,selected:item.id===selectedId}))]})
+          if(layout.surface==='glass'){
+            const backgrounds=glassChoices(layout)
+            menus.push({id:'background',title:'Background',choices:backgrounds.slice(backgroundPage*25,(backgroundPage+1)*25)})
             if(backgroundPage>0)buttons.push({id:'background-prev',title:'Previous backgrounds'})
-            if((backgroundPage+1)*24<STUDIO_GAME_BACKGROUNDS.length)buttons.push({id:'background-next',title:'More backgrounds'})
+            if((backgroundPage+1)*25<backgrounds.length)buttons.push({id:'background-next',title:'More backgrounds'})
+          }else{
+            menus.push({id:'card-color',title:'Card color',choices:BUILD_STUDIO_APPEARANCE_PALETTE.map(item=>({id:item.id,title:item.name,selected:layout.cardColor===item.value}))})
           }
-          buttons.unshift({id:'style-toggle',title:layout.surface==='glass'?'Glass: On':'Glass: Off'})
+          buttons.unshift({id:'style-toggle',title:layout.surface==='glass'?'Style: Glass':'Style: Solid'})
           if(state.screen==='preview'&&!needsReplacement)buttons.push({id:'share',title:'Share',success:true})
           else if(state.screen!=='preview')buttons.push({id:'preview',title:'Retry preview',primary:true},{id:'link',title:'Preview link only'})
         }
@@ -403,13 +422,14 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         if(!buildStudioCodesEqual(current.code,previous.code)||current.publishedAt!==previous.publishedAt||Date.parse(current.expiresAt)<=Date.now())throw new Error('Build unavailable.')
         const next=savedFactory(current.snapshot)
         const layout=next.snapshot().layout,image=layout.background?.image
-        needsReplacement=!!image&&!('assetId'in image)
-        if(needsReplacement){const {background:_background,...rest}=layout;next.setLayout(rest)}
+        needsReplacement=!!image&&!('assetId'in image)||layout.surface==='nebula-glass'
+        if(needsReplacement)next.setLayout(studioSetAppearance(layout,{surface:'glass',background:null,backgroundColor:BUILD_STUDIO_APPEARANCE_PALETTE[0].value}))
+        rememberedSolidColor=undefined;rememberedGlass={};rememberedGlassPage=0
         draft=next;editing=true;existingGeneration++;pendingExisting=undefined;pendingCode=undefined;existingShare=undefined;state.preview=undefined
         measuredGeometry=undefined;previewFingerprint=undefined;finalPrepared=undefined;presetChoices=[];selectedPreset='current';shapeExplicit=true
-        lastSettingsContent=JSON.stringify(draft.snapshot().profile);backgroundPage=0
+        lastSettingsContent=JSON.stringify(draft.snapshot().profile);backgroundPage=0;rememberAppearance(draft.snapshot().layout)
         beginRenderer();show('retry');await preparePreview(true,true)
-        return needsReplacement?'The original build is unchanged. Its uploaded background cannot be copied here. Choose a replacement background or solid card color before sharing.':undefined
+        return needsReplacement?'The original build is unchanged. Its saved background cannot be copied here. Choose a replacement background or solid card color before sharing.':undefined
       }
       async function changeAppearance(action:string,value:string){
         const snapshot=draft.snapshot(),layout=snapshot.layout
@@ -422,20 +442,37 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           const width=state.preview?shapeWidth(state.preview.snapshot.layout,shape.ratio):layout.canvasWidth??1360
           draft.setLayout({...rest,orientation:shape.value,canvasWidth:width,pins:[]})
         }else if(action==='style-toggle'){
-          const surface=layout.surface==='glass'?'solid':'glass'
-          const {glassOpacity:_opacity,...rest}=layout
-          draft.setLayout({...rest,surface,...(surface==='glass'?{glassOpacity:BUILD_STUDIO_DEFAULT_GLASS_OPACITY}:{})})
-        }else if(action==='background'){
-          const {background:_previous,...rest}=layout
-          if(value==='none'&&!layout.background)return
-          if(value==='none')draft.setLayout(rest)
-          else{
-            if(!renderer.gameBackground||!STUDIO_GAME_BACKGROUNDS.slice(backgroundPage*24,(backgroundPage+1)*24).some(item=>item.id===value))throw new Error('Invalid background.')
-            const previous=layout.background?.image
-            if(previous&&'assetId'in previous&&previous.assetId===value)return
-            const image=await renderer.gameBackground(value)
-            draft.setLayout({...rest,surface:'glass',glassOpacity:BUILD_STUDIO_DEFAULT_GLASS_OPACITY,background:{image,fit:'cover',dim:0.6,x:0.5,y:0.5}})
+          rememberAppearance(layout)
+          if(layout.surface==='glass'){
+            const {glassOpacity:_opacity,...rest}=layout
+            draft.setLayout(studioSetAppearance(rest,{surface:'solid',cardColor:rememberedSolidColor??BUILD_STUDIO_APPEARANCE_PALETTE[0].value}))
+            backgroundPage=0
+          }else{
+            const background=rememberedGlass.background
+            draft.setLayout(studioSetAppearance({...layout,glassOpacity:rememberedGlass.glassOpacity??BUILD_STUDIO_DEFAULT_GLASS_OPACITY},{
+              surface:'glass',cardColor:rememberedGlass.cardColor??BUILD_STUDIO_APPEARANCE_PALETTE[0].value,
+              ...(background?{background}:{backgroundColor:rememberedGlass.backgroundColor??BUILD_STUDIO_APPEARANCE_PALETTE[0].value}),
+            }))
+            backgroundPage=rememberedGlassPage
           }
+        }else if(action==='card-color'){
+          if(layout.surface==='glass')throw new Error('Choose Solid for card color.')
+          const color=BUILD_STUDIO_APPEARANCE_PALETTE.find(item=>item.id===value)
+          if(!color)throw new Error('Invalid card color.')
+          draft.setLayout(studioSetAppearance(layout,{surface:'solid',cardColor:color.value}))
+          rememberedSolidColor=color.value;needsReplacement=false
+        }else if(action==='background'){
+          if(layout.surface!=='glass'||!glassChoices(layout).slice(backgroundPage*25,(backgroundPage+1)*25).some(item=>item.id===value))throw new Error('Invalid background.')
+          const color=BUILD_STUDIO_APPEARANCE_PALETTE.find(item=>'color:'+item.id===value)
+          if(color)draft.setLayout(studioSetAppearance(layout,{backgroundColor:color.value}))
+          else{
+            if(!renderer.gameBackground)throw new Error('Invalid background.')
+            const previous=layout.background?.image
+            if(previous&&'assetId'in previous&&previous.assetId===value&&!needsReplacement)return
+            const image=await renderer.gameBackground(value)
+            draft.setLayout(studioSetAppearance(layout,{background:{image,fit:'cover',dim:0.6,x:0.5,y:0.5}}))
+          }
+          needsReplacement=false;rememberAppearance(draft.snapshot().layout)
         }
         await preparePreview(true,action==='shape')
       }
@@ -462,12 +499,12 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if (action === 'existing-next' && nextExistingCursor) { previousExistingCursors.push(existingCursor); await loadExisting(nextExistingCursor) }
           if (action === 'existing-prev' && previousExistingCursors.length) await loadExisting(previousExistingCursors.pop())
           if(action==='background-prev'&&backgroundPage>0)backgroundPage--
-          if(action==='background-next'&&(backgroundPage+1)*24<STUDIO_GAME_BACKGROUNDS.length)backgroundPage++
+          if(action==='background-next'&&editing&&(backgroundPage+1)*25<glassChoices(draft.snapshot().layout).length)backgroundPage++
           if(action==='pick'&&component.isStringSelectMenu())await pick(component.values)
           if(editing&&component.isStringSelectMenu()){
             if(action==='preset'&&component.values.length===1){selectPreset(component.values[0]!);await preparePreview(true,true)}
             if(action==='sections'){selectSections(component.values);await preparePreview(true,true)}
-            if(action&&['shape','background'].includes(action)&&component.values.length===1)await changeAppearance(action,component.values[0]!)
+            if(action&&['shape','background','card-color'].includes(action)&&component.values.length===1)await changeAppearance(action,component.values[0]!)
           }
           if(editing&&action==='style-toggle'&&component.isButton())await changeAppearance(action,'')
           if(action==='edit-saved'&&component.isButton()){note=await beginSavedEdit()}

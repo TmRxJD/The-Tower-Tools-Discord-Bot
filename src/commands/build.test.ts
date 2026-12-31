@@ -97,7 +97,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     guilds: { cache: new Map([[guildId, guild], [otherGuildId, other]]) },
   }
   type Payload = { content: string; files?: { attachment: Buffer }[]; embeds?: { toJSON(): { image?: { url: string };author?:{name:string};thumbnail?:{url:string} } }[];
-    components?: { toJSON(): { components: { custom_id: string; options?: { label: string; value: string; default?: boolean }[] }[] } }[] }
+    components?: { toJSON(): { components: { custom_id: string; label?:string; options?: { label: string; value: string; default?: boolean }[] }[] } }[] }
   const edits: Payload[] = []
   const deferReply = vi.fn(async () => {})
   const editReply = vi.fn(async (payload: Payload | string) => { edits.push(typeof payload === 'string' ? {content:payload} : payload) })
@@ -151,6 +151,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     reply, showModal,
     send, render, finalize, discard, deferReply, edits, dependencies, reserveDelivery, click,
     componentId: (action: string) => getComponent(action)?.custom_id,
+    componentLabel:(action:string)=>getComponent(action)?.label,
     menuOptions: (action='pick') => getComponent(action)?.options ?? [],
     snapshot: () => snapshot,
     channel, setPrivateMember: (value: boolean) => { privateMember = value },
@@ -262,34 +263,51 @@ describe('/build command', () => {
     expect(h.showModal).not.toHaveBeenCalled()
     expect(h.componentId('share')).toBeDefined()
   })
-  it('updates shape, style and actual immutable background directly in the same private preview',async()=>{
+  it('offers only solid card colors, switches explicitly to Glass backgrounds, and remembers each mode',async()=>{
     const {STUDIO_GAME_BACKGROUND_ASSETS}=await import('@tmrxjd/platform/tools/build-studio/build-studio-background-catalog')
     const asset=STUDIO_GAME_BACKGROUND_ASSETS.find(item=>item.id==='arcade')!
     const artwork={id:asset.sha256,assetId:asset.id,width:asset.width,height:asset.height}
     const h=await harness(false,{gameBackground:async()=>artwork},{name:'Farming test'})
     expect(h.componentId('style-toggle')).toBeDefined()
-    expect(h.componentId('style')).toBeUndefined()
-    expect(h.menuOptions('shape').map(o=>o.value)).toEqual(['landscape','square','portrait'])
+    expect(h.componentId('background')).toBeUndefined()
+    expect(h.menuOptions('card-color').map(o=>o.value)).toEqual(['slate','indigo','plum','teal','charcoal','umber'])
+    await h.click(h.componentId('card-color'),{values:['teal']})
+    expect(h.snapshot().layout.cardColor).toBe('#173331')
+    expect(h.snapshot().layout.surface).toBe('solid')
     const oldStyle=h.componentId('style-toggle')
     await h.click(h.componentId('shape'),{values:['square']})
     expect(h.snapshot().layout.orientation).toBe('square')
-    expect(h.snapshot().layout.canvasHeight).toBeUndefined()
     await h.click(oldStyle,{force:true})
-    expect(h.snapshot().layout.surface).not.toBe('glass')
+    expect(h.snapshot().layout.surface).toBe('solid')
     await h.click(h.componentId('style-toggle'))
     expect(h.snapshot().layout.surface).toBe('glass')
+    expect(h.componentId('card-color')).toBeUndefined()
+    expect(h.menuOptions('background')).toHaveLength(25)
+    const beforePrepare=vi.mocked(h.dependencies.prepare).mock.calls.length
+    await h.click(h.componentId('background'),{values:['arcade']})
+    expect(h.snapshot().layout.background?.image).toEqual(artwork)
+    expect(h.snapshot().layout.backgroundColor).toBeUndefined()
+    expect(vi.mocked(h.dependencies.prepare).mock.calls).toHaveLength(beforePrepare)
+    await h.click(h.componentId('background-next'))
+    expect(h.menuOptions('background').filter(o=>o.value.startsWith('color:'))).toHaveLength(6)
+    expect(h.menuOptions('background').length).toBeLessThanOrEqual(25)
+    await h.click(h.componentId('background'),{values:['color:plum']})
+    expect(h.snapshot().layout.backgroundColor).toBe('#302234')
+    expect(h.snapshot().layout.background).toBeUndefined()
     await h.click(h.componentId('style-toggle'))
     expect(h.snapshot().layout.surface).toBe('solid')
-    await h.click(h.componentId('background'),{values:['arcade']})
+    expect(h.snapshot().layout.cardColor).toBe('#173331')
+    expect(h.snapshot().layout.backgroundColor).toBeUndefined()
+    expect(h.componentId('background')).toBeUndefined()
+    await h.click(h.componentId('style-toggle'))
     expect(h.snapshot().layout.surface).toBe('glass')
-    expect(h.snapshot().layout.background?.image).toEqual(artwork)
+    expect(h.snapshot().layout.backgroundColor).toBe('#302234')
+    expect(h.menuOptions('background').find(o=>o.default)?.value).toBe('color:plum')
     expect(h.snapshot().boards?.[0].name).toBe('Farming test')
     const count=h.render.mock.calls.length
-    await h.click(h.componentId('shape'),{values:['square']})
+    await h.click(h.componentId('background'),{values:['color:plum']})
     expect(h.render).toHaveBeenCalledTimes(count)
     expect(h.showModal).not.toHaveBeenCalled()
-    expect(h.componentId('contents')).toBeUndefined()
-    expect(h.componentId('appearance')).toBeUndefined()
     expect(h.componentId('share')).toBeDefined()
     expect(h.edits.at(-1)?.components?.length).toBeLessThanOrEqual(5)
   })
@@ -297,7 +315,7 @@ describe('/build command', () => {
     const {STUDIO_GAME_BACKGROUND_ASSETS}=await import('@tmrxjd/platform/tools/build-studio/build-studio-background-catalog')
     const asset=STUDIO_GAME_BACKGROUND_ASSETS.find(item=>item.id==='arcade')!
     const artwork={id:asset.sha256,assetId:asset.id,width:asset.width,height:asset.height}
-    const images=[png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),png]
+    const images=[png,png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'),png]
     let release!:()=>void
     let started!:()=>void
     const entered=new Promise<void>(resolve=>{started=resolve})
@@ -305,17 +323,18 @@ describe('/build command', () => {
     let count=0
     const render=vi.fn(async()=>{
       const index=count++
-      if(index===1){started();await gate}
+      if(index===2){started();await gate}
       return [{boardId:'main',png:images[index]!}]
     })
     const h=await harness(false,{render,gameBackground:async()=>artwork},{name:'Different Tower profile'},false)
+    await h.click(h.componentId('style-toggle'))
     const shape=h.componentId('shape'),background=h.componentId('background'),share=h.componentId('share')
     const update=h.click(shape,{values:['square']})
     await entered
     // These belong to the previous preview while the shape render is pending.
     await h.click(background,{values:['arcade'],force:true})
     await h.click(share,{force:true})
-    expect(render).toHaveBeenCalledTimes(2)
+    expect(render).toHaveBeenCalledTimes(3)
     expect(h.send).not.toHaveBeenCalled()
     release()
     await update
@@ -324,11 +343,11 @@ describe('/build command', () => {
     await h.click(h.componentId('background'),{values:['arcade']})
     expect(h.snapshot().layout.background?.image).toEqual(artwork)
     const displayed=h.edits.at(-1)?.files?.[0].attachment
-    expect(displayed).toEqual(images[2])
+    expect(displayed).toEqual(images[3])
     await h.click(oldShare,{force:true})
     expect(h.send).not.toHaveBeenCalled()
     await h.click(h.componentId('share'))
-    expect(render).toHaveBeenCalledTimes(3)
+    expect(render).toHaveBeenCalledTimes(4)
     expect(h.send).toHaveBeenCalledOnce()
     expect(Buffer.from(h.finalize.mock.calls[0][1]!)).toEqual(displayed)
     const result=await h.finalize.mock.results[0].value
@@ -438,12 +457,51 @@ describe('/build command', () => {
     expect(h.payload().content).not.toContain(saved.code)
     expect(JSON.stringify(saved)).toBe(before)
   })
+  it('opens multi-board saved facts explicitly as one board and requires replacement of inaccessible uploaded art',async(context)=>{
+    const p=await import('@tmrxjd/platform/tools/build-studio')
+    if(typeof(p as unknown as {createStudioDraftFromSnapshot?:unknown}).createStudioDraftFromSnapshot!=='function'){context.skip();return}
+    const combined=Buffer.from(JSON.stringify({...JSON.parse(exportWithDamage(12).toString()),...JSON.parse(exportWithModulePair().toString())}))
+    const original=p.createStudioDraft({...p.previewBuildStudioToolExport(combined),sdkVersion:'0.14.4'}).snapshot()
+    const base={...original.layout,surface:'glass' as const,glassOpacity:.52,cardColor:'#182334'}
+    const first={...base,order:['modules' as const],pins:[{tileId:'modules' as const,x:0,y:0,width:1000,height:100}],
+      background:{image:{id:'a'.repeat(64),width:1,height:1},fit:'cover' as const,dim:.6,x:.5,y:.5}}
+    const second={...base,order:['labs' as const],pins:[{tileId:'labs' as const,x:0,y:0,width:1000,height:100}]}
+    const snapshot=p.buildStudioSnapshotSchema.parse({...original,schemaVersion:4,layout:first,boards:[{id:'main',name:'Original multi-board',layout:first},{id:'board-abcdef123456',name:'Research',layout:second}]})
+    const saved={code:'OLD123',snapshot,pngAvailable:true,publishedAt:'2026-12-29T01:00:00.000Z',expiresAt:'2099-01-29T01:00:00.000Z'}
+    const before=JSON.stringify(saved)
+    const list=vi.fn(async()=>({shares:[{code:saved.code,pngAvailable:true,publishedAt:saved.publishedAt,expiresAt:saved.expiresAt,preset:'custom' as const,sections:[]}],nextCursor:null}))
+    const read=vi.fn(async()=>saved),hydrate=vi.fn(async()=>({share:saved,png}))
+    const prepare=vi.fn(async(source:BuildStudioSnapshot)=>({...source,layout:{...source.layout,pins:source.layout.order.map((tileId,index)=>({tileId,x:0,y:index*114,width:Math.min(1000,source.layout.canvasWidth??1360),height:100}))}}))
+    const privatePreview=vi.fn(async(_source:BuildStudioSnapshot)=>[{boardId:'main',png}])
+    const render=vi.fn(async()=>[{boardId:'main',png}])
+    const h=await harness(false,{listPublished:list,readPublished:read,readPublishedWithCover:hydrate,
+      createRenderSession:()=>({prepare,preview:privatePreview,render,warmup:async()=>[],close:async()=>{}})},{},false,'share')
+    await vi.waitFor(()=>expect(h.componentId('edit-saved')).toBeDefined())
+    expect(h.componentLabel('edit-saved')).toBe('Edit as one board')
+    await h.click(h.componentId('edit-saved'))
+    const firstPreview=privatePreview.mock.calls.at(-1)![0]
+    expect(firstPreview.boards).toHaveLength(1)
+    expect(firstPreview.profile).toEqual(saved.snapshot.profile)
+    expect(firstPreview.layout.background).toBeUndefined()
+    expect(h.snapshot()).toBeUndefined()
+    expect(h.componentId('share')).toBeUndefined()
+    expect(h.edits.at(-1)?.content).toContain('Choose a replacement')
+    await h.click(h.componentId('background'),{values:['color:teal']})
+    expect(privatePreview.mock.calls.at(-1)![0].layout.backgroundColor).toBe('#173331')
+    expect(h.componentId('share')).toBeDefined()
+    await h.click(h.componentId('share'))
+    expect(render).toHaveBeenCalledOnce()
+    expect(h.finalize.mock.calls[0][0]).toBe(code)
+    expect(h.discard).not.toHaveBeenCalledWith(saved.code)
+    expect(JSON.stringify(saved)).toBe(before)
+  })
   it('keeps the previous preview and source when a selected background is unavailable',async()=>{
     const h=await harness(true,{gameBackground:async()=>{throw new Error('unavailable')}},{},false)
+    await h.click(h.componentId('style-toggle'))
     await h.click(h.componentId('background'),{values:['arcade']})
     expect(h.edits.at(-1)?.content).toContain('Could not update the preview')
     expect(h.dependencies.readUpload).toHaveBeenCalledOnce()
-    expect(h.render).toHaveBeenCalledOnce()
+    expect(h.render).toHaveBeenCalledTimes(2)
     expect(h.componentId('share')).toBeDefined()
   })
   it('offers all relevant controls in one preview, preserves live multiselection and fits five Discord rows',async()=>{
@@ -451,7 +509,7 @@ describe('/build command', () => {
     const {STUDIO_GAME_BACKGROUND_ASSETS}=await import('@tmrxjd/platform/tools/build-studio/build-studio-background-catalog')
     const asset=STUDIO_GAME_BACKGROUND_ASSETS.find(item=>item.id==='arcade')!
     const h=await harness(true,{readUpload:async()=>bytes,gameBackground:async()=>({id:asset.sha256,assetId:asset.id,width:asset.width,height:asset.height})},{},false)
-    for(const id of ['preset','sections','shape','background','style-toggle','share'])expect(h.componentId(id)).toBeDefined()
+    for(const id of ['preset','sections','shape','card-color','style-toggle','share'])expect(h.componentId(id)).toBeDefined()
     expect(h.edits.at(-1)?.components?.length).toBe(5)
     await h.click(h.componentId('sections'),{values:['modules','labs']})
     expect(h.snapshot().layout.order.sort()).toEqual(['labs','modules'])
@@ -459,9 +517,11 @@ describe('/build command', () => {
     const before=h.render.mock.calls.length
     await h.click(h.componentId('sections'),{values:['modules','labs']})
     expect(h.render).toHaveBeenCalledTimes(before)
+    await h.click(h.componentId('style-toggle'))
+    const glassCount=h.render.mock.calls.length
     await h.click(h.componentId('background-next'))
     expect(h.componentId('background-prev')).toBeDefined()
-    expect(h.render).toHaveBeenCalledTimes(before)
+    expect(h.render).toHaveBeenCalledTimes(glassCount)
     expect(h.edits.at(-1)?.components?.length).toBe(5)
     expect(h.showModal).not.toHaveBeenCalled()
     expect(h.componentId('edit')).toBeUndefined()
