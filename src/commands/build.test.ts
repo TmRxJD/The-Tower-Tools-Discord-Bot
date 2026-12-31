@@ -255,6 +255,33 @@ describe('/build command', () => {
     expect(h.snapshot().layout.canvasWidth).toBe(2560)
     expect(h.render).toHaveBeenCalledOnce()
   })
+  it.each(['improves','good','still-sparse'] as const)('fits a low-fact default layout only when beneficial (%s)',async(mode)=>{
+    const initialWidth=1360
+    const prepare=vi.fn(async(snapshot:BuildStudioSnapshot)=>{
+      const width=snapshot.layout.canvasWidth!
+      const poor=mode!=='good'&&width===initialWidth
+      const remainingGap=mode==='still-sparse'&&width!==initialWidth
+      const height=Math.round(width/1.52)-64
+      const perTile=Math.floor(height/snapshot.layout.order.length)
+      return {...snapshot,layout:{...snapshot.layout,pins:snapshot.layout.order.map((tileId,index)=>({
+        tileId,x:0,y:index*perTile,width:Math.floor(width*(poor?.76:remainingGap?.79:1)),height:perTile,
+      }))}}
+    })
+    const h=await harness(false,{prepare})
+    const first=prepare.mock.calls[0][0]
+    const count=Object.values(first.profile).reduce((n,domain)=>n+(domain?.facts??[]).reduce((m,g)=>m+g.rows.length,0),0)
+    expect(count).toBeLessThanOrEqual(500)
+    expect(first.layout.canvasWidth).toBe(initialWidth)
+    expect(prepare).toHaveBeenCalledTimes(mode==='good'?1:2)
+    if(mode==='improves'){
+      const next=prepare.mock.calls[1][0].layout.canvasWidth
+      expect(next).toBe(1024)
+      expect(h.snapshot().layout.canvasWidth).toBe(next)
+    }else expect(h.snapshot().layout.canvasWidth).toBe(initialWidth)
+    const before=prepare.mock.calls.length
+    await h.click(h.componentId('card-color'),{values:['teal']})
+    expect(prepare).toHaveBeenCalledTimes(before)
+  })
   it('acknowledges a slow import immediately and automatically opens the preview',async()=>{
     const h=await harness(true,{readUpload:async()=>{await new Promise(resolve=>setTimeout(resolve,1800));return exportWithDamage(20)}},{},false)
     expect(h.reply).toHaveBeenCalledOnce()

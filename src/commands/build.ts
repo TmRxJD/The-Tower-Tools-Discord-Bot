@@ -14,8 +14,13 @@ import type { StudioArtworkBytes,StudioGameArtwork } from '@tmrxjd/platform/tool
 const shapes = [{value:'landscape',label:'Landscape',ratio:1.52},{value:'square',label:'Square',ratio:1},{value:'portrait',label:'Portrait',ratio:2/3}] as const
 // The width hint comes from canonical measured pins, not an alternate packer.
 const naturalHeight = (layout:BuildStudioSnapshot['layout']) => Math.max(320,...layout.pins.map(pin=>Math.ceil(pin.y+pin.height+64)))
-const shapeWidth = (layout:BuildStudioSnapshot['layout'],ratio:number) => {
-  const width=Math.max(720,Math.min(3200,Math.round(Math.sqrt((layout.canvasWidth??1360)*naturalHeight(layout)*ratio)/16)*16))
+const shapeWidth = (layout:BuildStudioSnapshot['layout'],ratio:number,density=1) => {
+  const previous=layout.canvasWidth??1360
+  const ideal=Math.sqrt(previous*naturalHeight(layout)*density*ratio)
+  // Empty poster area is not content. Bias a sparse layout toward a narrower
+  // natural pack, rather than enlarging its gaps to hit the requested aspect.
+  const target=density<.94?Math.min(ideal,previous*.75):ideal
+  const width=Math.max(720,Math.min(3200,Math.round(target/16)*16))
   // Wide landscape widths use the shared poster choices to avoid narrow tracks.
   return ratio>1.4&&width>1920 ? STUDIO_POSTER_WIDTH_CHOICES.reduce((best,item)=>Math.abs(item.value-width)<Math.abs(best-width)?item.value:best,3200) : width
 }
@@ -324,18 +329,18 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           const {pins,order,variants,canvasWidth,canvasHeight}=cached
           measured={...snapshot,layout:{...snapshot.layout,pins,order,variants,canvasWidth,canvasHeight}}
         }else measured=await renderer.prepare(snapshot,artwork,{targetSchemaVersion:4})
-        // Dense defaults and explicit shape changes get at most one additional
+        // All section combinations and explicit shape changes get at most one additional
         // canonical pack. Choose the closer natural frame, never pad a giant band.
-        if(!cached&&fitShape&&(shapeExplicit||factCount(snapshot)>500)){
+        if(!cached&&fitShape){
           const ratio=shapes.find(shape=>shape.value===snapshot.layout.orientation)!.ratio
           const density=occupancy(measured.layout),previousWidth=snapshot.layout.canvasWidth??1360
-          const preferred=shapeWidth(measured.layout,ratio)
-          const width=density<.94&&Math.abs(preferred-previousWidth)/previousWidth<=.08?(previousWidth>=3200?2560:previousWidth>=2560?3200:Math.min(3200,previousWidth+Math.max(320,Math.round(previousWidth*.25/16)*16))):preferred
+          const width=shapeWidth(measured.layout,ratio,density<.94?density:1)
           if((density<.94||shapeError(measured.layout,ratio)>.12)&&Math.abs(width-previousWidth)/previousWidth>.08){
             const {canvasHeight:_height,...layout}=snapshot.layout
             const alternative=await renderer.prepare({...snapshot,layout:{...layout,canvasWidth:width,pins:[]}},artwork,{targetSchemaVersion:4}).catch(()=>undefined)
-            if(alternative&&((occupancy(alternative.layout)>density+.05&&density<.94)
-              ||(occupancy(alternative.layout)>=density-.05&&shapeError(alternative.layout,ratio)<shapeError(measured.layout,ratio)))){
+            if(alternative&&(density<.94
+              ? occupancy(alternative.layout)>density+.05||occupancy(alternative.layout)>=.94
+              : occupancy(alternative.layout)>=Math.max(.94,density-.05)&&shapeError(alternative.layout,ratio)<shapeError(measured.layout,ratio))){
               measured=alternative
               draft.setLayout({...layout,canvasWidth:width,pins:[]})
               snapshot=draft.snapshot()
