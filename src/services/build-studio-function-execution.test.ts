@@ -152,6 +152,44 @@ describe('production SDK transport mode',()=>{
     expect((request.mock.calls[0] as unknown[])[1]).not.toHaveProperty('headers')
     expect(()=>createStudioProdExecutionTransport(prod,token).command({action:'list'})).toThrow('restricted to bot')
   })
+  it('uses the strict legacy owner-authorized preview shape, exact URL and fresh owner read after bytes',async()=>{
+    sdk.execute.mockImplementation(async(_id,_body,_async,path,method)=>method==='GET'?completed({url:prodImage}):completed({share}))
+    const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    const backend=createBuildStudioFunction({sdkOnlyProd:prod,token},request)
+    expect(await backend.readWithCover(discord,'abc123')).toEqual({share,png})
+    expect(sdk.execute.mock.calls.map(([,body,,path,method])=>({action:body?JSON.parse(body).action:null,path,method}))).toEqual([
+      {action:'bot-preview',path:'/',method:'POST'},{action:null,path:'/s/'+code+'/image-url',method:'GET'},{action:'bot-read',path:'/',method:'POST'},
+    ])
+    expect(sdk.execute.mock.calls.filter(([,body])=>body).every(([,body])=>JSON.parse(body).discordUserId===discord)).toBe(true)
+    expect(request).toHaveBeenCalledExactlyOnceWith(prodImage,expect.objectContaining({redirect:'error',cache:'no-store'}))
+    expect(request.mock.invocationCallOrder[0]).toBeLessThan(sdk.execute.mock.invocationCallOrder[2])
+  })
+  it('uses a strict legacy code-only owner response without a file request',async()=>{
+    const noCover={...share,pngAvailable:false}
+    sdk.execute.mockResolvedValue(completed({share:noCover}))
+    const request=vi.fn()
+    expect(await createBuildStudioFunction({sdkOnlyProd:prod,token},request).readWithCover(discord,code)).toEqual({share:noCover,png:undefined})
+    expect(sdk.execute).toHaveBeenCalledOnce();expect(request).not.toHaveBeenCalled()
+  })
+  it.each([
+    completed({share},401),completed({share},404),completed({share,imageUrl:42}),completed({share,imageUrl:null}),
+    completed({share:{...share,code:'DEF456'}}),completed({share:{...share,expiresAt:'2000-01-01T00:00:00Z'}}),completed({share,unexpected:true}),
+  ])('rejects unauthorized or malformed legacy/combined preview without public fallback',async response=>{
+    sdk.execute.mockResolvedValue(response)
+    const request=vi.fn()
+    await expect(createBuildStudioFunction({sdkOnlyProd:prod,token},request).readWithCover(discord,code)).rejects.toThrow()
+    expect(sdk.execute).toHaveBeenCalledOnce()
+    expect(request).not.toHaveBeenCalled()
+  })
+  it('never exposes legacy bytes after the owner recheck fails or publication is replaced',async()=>{
+    for(const changed of [completed({error:'missing'},404),completed({share:{...share,publishedAt:'2026-12-31T00:00:00Z'}})]){
+      sdk.execute.mockReset().mockResolvedValueOnce(completed({share})).mockResolvedValueOnce(completed({url:prodImage})).mockResolvedValueOnce(changed)
+      const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+      await expect(createBuildStudioFunction({sdkOnlyProd:prod,token},request).readWithCover(discord,code)).rejects.toThrow()
+      expect(request).toHaveBeenCalledOnce()
+      expect(sdk.execute).toHaveBeenCalledTimes(3)
+    }
+  })
   it('rejects Dev Function, guest/session credentials, missing bearer and dual transports; forwards provider401 without bypass',async()=>{
     expect(()=>createStudioProdExecutionTransport({...prod,functionId:'build-studio-dev-links' as never},token)).toThrow('Invalid isolated')
     expect(()=>createStudioProdExecutionTransport({...prod,guestExecutionTestOnly:true as never},token)).toThrow('Invalid isolated')

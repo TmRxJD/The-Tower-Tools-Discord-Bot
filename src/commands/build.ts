@@ -486,7 +486,11 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
           if(savedTitle)state.choices=state.choices.map(choice=>buildStudioCodesEqual(choice.id,share.code)?{...choice,title:savedTitle+' - '+share.code}:choice)
           state.preview={code:share.code,snapshot:share.snapshot,images:image?[{boardId:'cover',png:image}]:[],previewId:'existing:'+share.code,revision:0}
           show('preview')
-        })().catch(()=>{if(generation===existingGeneration){pendingNote='Could not load this build. Try again.';show('existing')}})
+        })().catch(()=>{if(generation===existingGeneration){
+          // Never log an owner's build, token, URL or provider response.
+          logger.warn('Build Studio saved preview unavailable during owner/cover hydration.')
+          pendingNote='Could not load this build. Try again.';show('existing')
+        }})
       }
       async function pick(values:string[]){
         const item=values.length===1&&/^(?:0|[1-9]\d?)$/.test(values[0]??'')?controls.pageChoices[Number(values[0])]:undefined

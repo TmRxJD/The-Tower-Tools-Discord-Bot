@@ -10,6 +10,14 @@ import { createBuildShareReservation, parseBuildPublicAction, buildStudioPublicA
 import { loadCanonicalClient } from '../services/build-studio-runtime'
 import { buildControls } from './build-controls'
 import { createBuildCommand, handleBuildPublicButton, type BuildCommandRuntime } from './build'
+import { createBuildStudioFunction } from '../services/build-studio-function'
+
+const legacyExecution=vi.hoisted(()=>vi.fn())
+vi.mock('node-appwrite',async importOriginal=>{
+  const actual=await importOriginal<typeof import('node-appwrite')>()
+  return {...actual,Functions:class {createExecution=legacyExecution}}
+})
+
 
 const owner = '100000000000000001'
 const botId = '100000000000000002'
@@ -567,6 +575,36 @@ describe('/build command', () => {
     expect(h.finalize).not.toHaveBeenCalled()
     expect(h.render).not.toHaveBeenCalled()
     expect(h.dependencies.latest).not.toHaveBeenCalled()
+  })
+  it('loads and switches published previews through the actual legacy production SDK owner fallback',async()=>{
+    const p=await import('@tmrxjd/platform/tools/build-studio')
+    const snapshot=p.createStudioDraft({...p.previewBuildStudioToolExport(exportWithModulePair()),sdkVersion:'0.14.5'}).snapshot()
+    const share={code,snapshot,pngAvailable:true,publishedAt:'2026-12-29T02:00:00Z',expiresAt:'2099-01-29T00:00:00Z'}
+    const older={...share,code:'DEF456',publishedAt:'2026-12-28T01:00:00Z'}
+    const summary=(item:typeof share)=>({code:item.code,pngAvailable:true,publishedAt:item.publishedAt,expiresAt:item.expiresAt,preset:'custom' as const,sections:item.snapshot.sections})
+    const cfg={endpoint:'https://internal.example/v1',publicStorageEndpoint:'https://public.example/v1',projectId:'fixture-prod',functionId:'build-studio-prod-links' as const}
+    const mediaUrl=(value:string)=>cfg.publicStorageEndpoint+'/storage/buckets/build-studio-prod-png/files/'+value+'/view?project='+cfg.projectId+'&token='+'a'.repeat(40)
+    const completed=(body:unknown)=>({status:'completed',responseStatusCode:200,responseBody:JSON.stringify(body)})
+    legacyExecution.mockReset().mockImplementation(async(_id,body,_async,path,method)=>{
+      if(method==='GET')return completed({url:mediaUrl(path.split('/')[2]!)})
+      const call=JSON.parse(body)
+      if(call.discordUserId!==owner)throw Error('Wrong mocked owner.')
+      if(call.action==='bot-list')return completed({shares:[summary(older),summary(share)],nextCursor:null})
+      if(call.action==='bot-preview'||call.action==='bot-read')return completed({share:call.code===code?share:older})
+      throw Error('Unexpected mocked action.')
+    })
+    const file=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
+    const backend=createBuildStudioFunction({sdkOnlyProd:cfg,token:'synthetic-bot-bearer'.repeat(3)},file)
+    const h=await harness(false,{listPublished:backend.list,readPublished:backend.read,readPublishedWithCover:backend.readWithCover},{},false,'share')
+    await vi.waitFor(()=>expect(h.edits.at(-1)?.files?.[0].attachment).toEqual(png))
+    expect(h.menuOptions().find(o=>o.default)?.label).toContain(code)
+    await h.click(h.componentId('pick'),{values:['1']})
+    await vi.waitFor(()=>expect(h.edits.at(-1)?.embeds?.[0].toJSON().description).toContain(older.code))
+    expect(h.menuOptions().find(o=>o.default)?.label).toContain(older.code)
+    expect(file).toHaveBeenCalledTimes(2)
+    expect(h.render).not.toHaveBeenCalled()
+    expect(h.send).not.toHaveBeenCalled()
+    expect(h.finalize).not.toHaveBeenCalled()
   })
   it('shows the sole saved build promptly and waits for its verified cover if Share is clicked early',async()=>{
     const p=await import('@tmrxjd/platform/tools/build-studio')

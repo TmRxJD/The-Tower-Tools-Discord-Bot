@@ -103,7 +103,10 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
       if (execution && !stored?.pngAvailable) throw new Error('Build cover is unavailable.')
       if (stored) code = stored.code
       const png=await fetchCover(await resolvePublicCoverUrl(code))
-      if (execution && !(await read(discordUserId!, code)).pngAvailable) throw new Error('Build cover is unavailable.')
+      if (execution) {
+        const fresh=await read(discordUserId!, code)
+        if (!fresh.pngAvailable || fresh.publishedAt!==stored?.publishedAt || fresh.code!==stored?.code) throw new Error('Build cover is unavailable.')
+      }
       return png
   }
 
@@ -120,7 +123,22 @@ export function createBuildStudioFunction(input: { functionUrl?: string; token: 
     cover:(code:string,discordUserId?:string)=>cover(code,discordUserId),
     async readWithCover(discordUserId:string,code:string){
       if(execution){
-        const {share,imageUrl}=buildStudioBotPreviewResponseSchema.parse(await command({action:'bot-preview',discordUserId,code},BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES))
+        const response=await command({action:'bot-preview',discordUserId,code},BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES)
+        const combined=buildStudioBotPreviewResponseSchema.safeParse(response)
+        if(!combined.success){
+          // Older deployed Functions recognize bot-preview but return the exact
+          // owner-authorized bot-read shape. Only that strict shape may use the
+          // existing cover path; malformed combined or unauthorized responses
+          // must never fall back to public data.
+          const legacy=buildStudioShareResponseSchema.safeParse(response)
+          if(!legacy.success)throw Error('Invalid saved build preview response.')
+          const {share}=legacy.data
+          if(!buildStudioCodesEqual(share.code,code)||Date.parse(share.expiresAt)<=Date.now())throw Error('Build unavailable.')
+          const png=share.pngAvailable?await cover(share.code,discordUserId,share):undefined
+          if(Date.parse(share.expiresAt)<=Date.now())throw Error('Build unavailable.')
+          return{share,png}
+        }
+        const {share,imageUrl}=combined.data
         if(!buildStudioCodesEqual(share.code,code)||Date.parse(share.expiresAt)<=Date.now())throw Error('Build unavailable.')
         if(share.pngAvailable!==Boolean(imageUrl))throw Error('Build cover unavailable.')
         const png=imageUrl?await fetchCover(validatedImageUrl(imageUrl,share.code)):undefined
