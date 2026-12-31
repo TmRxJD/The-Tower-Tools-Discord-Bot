@@ -216,6 +216,21 @@ describe('outbound Build Studio delivery', () => {
     expect(h.transport).toHaveBeenCalledTimes(2)
   })
 
+  it('awaits global warmup before enabling Build Studio and closes the retained renderer at shutdown',async()=>{
+    const h=harness(),onReady=vi.fn(),onError=vi.fn()
+    let release!:()=>void
+    const pending=new Promise<void>(resolve=>{release=resolve})
+    const warmup=vi.fn(async()=>{await pending;return []}),close=vi.fn(async()=>{})
+    const emitter=Object.assign(new EventEmitter(),h.client,{isReady:()=>true,application:{id:applicationId}})
+    const stop=installBuildStudioRuntime({client:emitter as unknown as Client,config,onReady,onError,pollJobs:false,
+      loadRenderer:()=>({prepare:async snapshot=>snapshot,render:async()=>[],warmup,close})})
+    expect(warmup).toHaveBeenCalledOnce()
+    emitter.emit(Events.ClientReady)
+    expect(onReady).not.toHaveBeenCalled()
+    release();await vi.waitFor(()=>expect(onReady).toHaveBeenCalledOnce())
+    stop();await vi.waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(onError).not.toHaveBeenCalled()
+  })
   it('installs the canonical runtime only after the isolated Discord application becomes ready', async () => {
     const h = harness()
     vi.stubGlobal('fetch', h.transport)

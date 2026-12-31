@@ -36,10 +36,11 @@ const data = new SlashCommandBuilder().setName('build').setDescription('Create o
   .addSubcommand(command => command.setName('share').setDescription('Share one of your saved build collages'))
 
 export interface BuildRenderSession {
-  prepare(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[],options?:{targetSchemaVersion:4}):Promise<BuildStudioSnapshot>
+  prepare(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[],options?:{targetSchemaVersion?:4}):Promise<BuildStudioSnapshot>
   render(snapshot:BuildStudioSnapshot,code?:string,artwork?:StudioArtworkBytes[]):ReturnType<StudioCanonicalRender>
+  preview(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[]):ReturnType<StudioCanonicalRender>
   gameBackground?(id:string):Promise<StudioGameArtwork>
-  warmup():Promise<void>
+  warmup():Promise<StudioGameArtwork[]>
   close():Promise<void>
 }
 export interface BuildCommandRuntime {
@@ -56,7 +57,7 @@ export interface BuildCommandRuntime {
   publishedCover?(code: string, ownerId: string): Promise<Uint8Array>
   readPublishedWithCover?(ownerId:string,code:string):Promise<{share:BuildStudioShare;png?:Uint8Array}>
   backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
-  prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[], options?:{targetSchemaVersion:4}): Promise<BuildStudioSnapshot>
+  prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[], options?:{targetSchemaVersion?:4}): Promise<BuildStudioSnapshot>
   createRenderSession?():BuildRenderSession
   render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
   gameBackground?(id: string): Promise<StudioGameArtwork>
@@ -90,7 +91,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const interaction=command
       let existingShare: BuildStudioShare | undefined
       const artwork: StudioArtworkBytes[] = []
-      let renderer:Pick<BuildCommandRuntime,'prepare'|'render'|'gameBackground'>=dependencies
+      let renderer:Pick<BuildCommandRuntime,'prepare'|'render'|'gameBackground'>&{preview?:BuildRenderSession['preview']}=dependencies
       let renderSession:BuildRenderSession|undefined
       function beginRenderer(){
         if(!renderSession&&dependencies!.createRenderSession){
@@ -112,7 +113,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       if (operation === 'create') {
         const attachment = command.options.getAttachment('export')
         await command.reply({content:'Reading your export.',flags:MessageFlags.Ephemeral})
-        beginRenderer()
+        try{beginRenderer()}catch{await command.editReply('The collage renderer is unavailable. Try again.');return}
         let bytes:Uint8Array|undefined
         try{bytes=attachment?await(dependencies.readUpload??readBuildExportAttachment)(attachment):await dependencies.latest?.(ownerId)}
         catch(error){
@@ -174,7 +175,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       const destination = command.guildId + '/' + command.channelId
 
       type Screen = 'existing' | 'existing-loading' | 'preview' | 'retry'
-      const state: { screen: Screen; page: number; choices: BuildChoice[]; preview?: StudioPreview } =
+      type VisiblePreview=Omit<StudioPreview,'code'>&{code?:string}
+      const state: { screen: Screen; page: number; choices: BuildChoice[]; preview?: VisiblePreview } =
         { screen: operation === 'share' ? 'existing' : 'retry', page: 0, choices: [] }
       let backgroundPage=0
       let existingCursor: string | undefined
@@ -190,6 +192,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       let controls: ReturnType<typeof buildControls>
       let shownPreviewId: string | undefined
       let previewFingerprint: string | undefined
+      let localPreviewRevision=0
+      let finalPrepared:StudioPreview|undefined
       let measuredGeometry:{key:string;layout:BuildStudioSnapshot['layout']}|undefined
       let closed = false
       let active = false
@@ -263,8 +267,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if(needsReplacement)note=note??'Choose a replacement background or solid card color. The original build is unchanged.'
           const embed = media?.embeds[0] ?? new EmbedBuilder()
           embed.setColor(0x27c4db).setTitle(preview.snapshot.boards?.[0]?.name ?? 'Build collage')
-            .setDescription('Code: ' + preview.code).setFooter({ text: 'Private preview • Share posts in this channel' })
-          if (existingShare) embed.setURL(platform.buildStudioSharePageUrl(dependencies!.siteBaseUrl, preview.code))
+            .setDescription(preview.code?'Code: '+preview.code:'Preview only. Share creates the final collage and code.').setFooter({ text: 'Private preview • Share posts in this channel' })
+          if (existingShare&&preview.code) embed.setURL(platform.buildStudioSharePageUrl(dependencies!.siteBaseUrl, preview.code))
           return { content: note ?? '', components: controls.rows, embeds: media?.embeds.length ? media.embeds : [embed], ...(replaceFiles ? { attachments: [], files: media?.files ?? [] } : {}), allowedMentions: { parse: [] } }
         }
         if(state.screen==='existing-loading'){
@@ -282,12 +286,13 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
       async function preparePreview(withImages: boolean, fitShape=false) {
         let snapshot = draft.snapshot(); const title = draft.title()
         let fingerprint = JSON.stringify({ snapshot, title, withImages })
-        if (state.preview && previewFingerprint === fingerprint && publication.phase === 'ready') {
+        if (state.preview && previewFingerprint === fingerprint && (renderer.preview||publication.phase === 'ready')) {
           show('preview')
           return
         }
         if (state.preview) {
-          await publication.edit(ownerId)
+          if(finalPrepared||!renderer.preview)await publication.edit(ownerId)
+          finalPrepared=undefined
           state.preview = undefined
           previewFingerprint = undefined
           show('retry')
@@ -321,7 +326,13 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         }
         measuredGeometry={key:geometryKey(snapshot,title),layout:measured.layout}
         const frozen = platform.freezeStudioDraftTitle(measured, title)
-        state.preview = await publication.preview(ownerId, frozen)
+        if(renderer.preview){
+          // A browser-painted UI preview is never reserved or finalized.
+          // Only the confirmed Share below invokes the full canonical capture.
+          const images=withImages?await renderer.preview(frozen,artwork):[]
+          const revision=++localPreviewRevision
+          state.preview={snapshot:frozen,images,revision,previewId:sessionId+':local:'+revision}
+        }else state.preview = await publication.preview(ownerId, frozen)
         previewFingerprint = fingerprint
         show('preview')
         logger.info('Build Studio preview prepared in ' + (Date.now() - started) + 'ms.')
@@ -395,7 +406,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         needsReplacement=!!image&&!('assetId'in image)
         if(needsReplacement){const {background:_background,...rest}=layout;next.setLayout(rest)}
         draft=next;editing=true;existingGeneration++;pendingExisting=undefined;pendingCode=undefined;existingShare=undefined;state.preview=undefined
-        measuredGeometry=undefined;previewFingerprint=undefined;presetChoices=[];selectedPreset='current';shapeExplicit=true
+        measuredGeometry=undefined;previewFingerprint=undefined;finalPrepared=undefined;presetChoices=[];selectedPreset='current';shapeExplicit=true
         lastSettingsContent=JSON.stringify(draft.snapshot().profile);backgroundPage=0
         beginRenderer();show('retry');await preparePreview(true,true)
         return needsReplacement?'The original build is unchanged. Its uploaded background cannot be copied here. Choose a replacement background or solid card color before sharing.':undefined
@@ -470,6 +481,7 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
           if (action === 'share' && state.screen === 'preview' && state.preview && !needsReplacement) {
             shareStage = 'idle'
             let outcome: 'sent' | 'duplicate'
+            let sharedCode:string|undefined=state.preview.code
             if (existingShare) {
               const frozen = await dependencies!.readPublished!(ownerId, existingShare.code)
               if (frozen.code !== existingShare.code || frozen.publishedAt !== existingShare.publishedAt || frozen.pngAvailable !== existingShare.pngAvailable || Date.parse(frozen.expiresAt) <= Date.now()) throw new Error('Published build changed.')
@@ -482,9 +494,19 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
                 catch { logger.warn('Build Studio share failed at discord-send.'); collector.stop('uncertain'); await interaction.editReply({ content: 'Could not confirm the channel post. Check this channel before trying again.', components: [] }).catch(() => {}); return }
                 outcome = 'sent'
               }
-            } else outcome = await publication.confirm(ownerId, state.preview.previewId, destination, delivery)
+            } else if(renderer.preview){
+              if(!finalPrepared){
+                // Freeze the exact selected draft. Reserve only now and render
+                // the full code-bearing publication once using the warm session.
+                finalPrepared=await publication.preview(ownerId,state.preview.snapshot)
+                await interaction.editReply({content:'Posting your collage.',components:[]})
+              }
+              sharedCode=finalPrepared.code
+              outcome=await publication.confirm(ownerId,finalPrepared.previewId,destination,delivery)
+            }else outcome=await publication.confirm(ownerId,state.preview.previewId,destination,delivery)
             collector.stop(outcome)
-            const url = dependencies.functionPreviewUrl ? platform.buildStudioSharePreviewUrl(dependencies.functionPreviewUrl, state.preview.code) : platform.buildStudioSharePageUrl(dependencies.siteBaseUrl, state.preview.code)
+            if(!sharedCode)throw new Error('Build code unavailable.')
+            const url = dependencies.functionPreviewUrl ? platform.buildStudioSharePreviewUrl(dependencies.functionPreviewUrl, sharedCode) : platform.buildStudioSharePageUrl(dependencies.siteBaseUrl, sharedCode)
             await interaction.editReply({
               content: outcome === 'sent' ? 'Shared in this channel.\n' + url : 'This share was already attempted.',
               components: [],
@@ -495,11 +517,13 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
             logger.warn('Build Studio share failed at ' + shareStage + '.')
             const wasBeforeDiscord = shareStage !== 'discord-send'
             // Discard only this newly reserved private draft; never discard existing published builds, or when Discord send may have happened.
-            if (wasBeforeDiscord && !existingShare && state.preview) await rawBackend.discard(state.preview.code).catch(() => {})
+            const reservedCode=finalPrepared?.code??state.preview?.code
+            if (wasBeforeDiscord && !existingShare && reservedCode) await rawBackend.discard(reservedCode).catch(() => {})
             collector.stop('uncertain')
             const explanation = wasBeforeDiscord ? 'Build could not be published. Nothing was posted.' : 'Could not confirm the channel post. Check this channel before trying again.'
             await interaction.editReply({ content: explanation, components: [] }).catch(() => {})
           } else if (state.screen === 'existing') note = 'Could not open your published builds. Try again.'
+          else if(action==='share'&&renderer.preview&&publication.phase==='editing')note='Could not prepare the final image. Nothing was posted. Try again.'
           else if (action==='share' && (existingShare || publication.phase === 'ready')) { logger.warn('Build Studio share unavailable at ' + shareStage + '.'); note = 'Could not share in this channel. Check permissions.' }
           else if (shareStage==='idle') note = 'Could not update the preview. Try again.'
           else note = 'Could not prepare the build. Try a smaller collage or preview the link only.'
@@ -519,7 +543,8 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
         closeRenderer()
         registry.unregister(sessionId)
         if (reason === 'time' || reason === 'unavailable') {
-          if (!existingShare && state.preview && publication.phase === 'ready') void backend.discard(state.preview.code).catch(() => {})
+          const reservedCode=finalPrepared?.code??state.preview?.code
+          if (!existingShare && reservedCode && publication.phase === 'ready') void backend.discard(reservedCode).catch(() => {})
           void interaction.editReply({ content: 'Build session closed.', components: [], embeds: [], attachments: [] }).catch(() => {})
         }
       })

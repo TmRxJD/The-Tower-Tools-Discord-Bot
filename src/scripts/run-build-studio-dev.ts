@@ -26,7 +26,7 @@ async function run(){
   assert.match(actor??'',/^\d{17,20}$/);assert.match(owner??'',/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/)
   const backend=createBuildStudioFunction(config);assert.equal(await backend.owner(actor!),owner,'The approved disposable test owner is not linked to the approved Discord identity.')
   const client=new ToolsBotClient({intents:[GatewayIntentBits.Guilds]},app)
-  let activated=false;const stop=installBuildStudioRuntime({client,config,pollJobs:false,onReady: runtime=>{configureBuildCommand({...runtime,allowDeliveryDestination:channel=>channel===destination&&active(),reserveDelivery:(key,channel)=>{if(channel!==destination||!active())throw new Error('Dev acceptance is restricted to #dev-announcements and the approved test window.');return runtime.reserveDelivery(key,channel)}});activated=true},onError:()=>{console.error('Dev Build Studio runtime unavailable.')}})
+  let activated=false, runtimeReady!:()=>void;const runtimePrepared=new Promise<void>(resolve=>{runtimeReady=resolve});const stop=installBuildStudioRuntime({client,config,pollJobs:false,onReady: runtime=>{configureBuildCommand({...runtime,allowDeliveryDestination:channel=>channel===destination&&active(),reserveDelivery:(key,channel)=>{if(channel!==destination||!active())throw new Error('Dev acceptance is restricted to #dev-announcements and the approved test window.');return runtime.reserveDelivery(key,channel)}});activated=true;runtimeReady()},onError:()=>{console.error('Dev Build Studio runtime unavailable.');runtimeReady()}})
   let stopQueue:(()=>void)|undefined
   let timer:NodeJS.Timeout|undefined,finish!:()=>void
   const done=new Promise<void>(resolve=>{finish=resolve});const shutdown=()=>finish();process.once('SIGINT',shutdown);process.once('SIGTERM',shutdown)
@@ -39,6 +39,8 @@ async function run(){
     })
     const ready=new Promise<void>((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('Dev bot readiness timed out.')),30000);client.once(Events.ClientReady,()=>{clearTimeout(t);resolve()})})
     await client.login(app.discord.token);await ready
+    let warmTimer:NodeJS.Timeout|undefined
+    try{await Promise.race([runtimePrepared,new Promise<never>((_,reject)=>{warmTimer=setTimeout(()=>reject(new Error('Dev renderer preflight timed out.')),45_000)})])}finally{if(warmTimer)clearTimeout(warmTimer)}
     assert.ok(active()&&activated&&client.application?.id===appId&&client.guilds.cache.get(guildId)?.available)
     const channel=await client.channels.fetch(channelId);assert.ok(channel&&!channel.isDMBased()&&channel.guildId===guildId&&channel.isSendable())
     assert.ok(active());const rest=new REST({version:'10'}).setToken(app.discord.token);await registerBuildGuildCommands(rest,appId,[guildId],buildCommand.data)

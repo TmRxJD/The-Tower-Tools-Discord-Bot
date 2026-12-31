@@ -8,7 +8,7 @@ import { createAppwriteLatestBuildExportLoader } from './build-studio-latest-exp
 import type { readBuildStudioRuntimeConfig } from './build-studio-runtime-config'
 
 type Config = NonNullable<ReturnType<typeof readBuildStudioRuntimeConfig>>
-type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'> & {createSession?():BuildRenderSession}
+type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'> & {createSession?():BuildRenderSession;warmup?:BuildRenderSession['warmup'];close?:BuildRenderSession['close']}
 
 export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): CanonicalClient {
   const require = createRequire(__filename)
@@ -38,6 +38,7 @@ export function installBuildStudioRuntime(input: {
   const guildIds = config.guildIds ?? [config.guildId]
   const renderer=(input.loadRenderer??loadCanonicalClient)(config)
   const {prepare,render,gameBackground}=renderer
+  const warmup=renderer.warmup?.().then(()=>true,()=>false)
   const sessions=new Set<BuildRenderSession>()
   const createRenderSession=renderer.createSession?()=>{
     const session=renderer.createSession!()
@@ -51,7 +52,7 @@ export function installBuildStudioRuntime(input: {
   const ready = () => !stopped && client.isReady() && client.application?.id === config.applicationId
     && guildIds.some(id => client.guilds.cache.get(id)?.available === true)
   let stopPolling: (() => void) | undefined
-  const start = () => {
+  const activate = () => {
     if (!ready()) { input.onError(); return }
     input.onReady({
       allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
@@ -64,11 +65,12 @@ export function installBuildStudioRuntime(input: {
     })
     stopPolling = startBuildStudioJobPoller({ backend, applicationId: config.applicationId, handle, ready, onError: input.onError })
   }
+  const start=()=>{if(warmup){void warmup.then(ok=>{if(stopped)return;if(ok)activate();else input.onError()})}else activate()}
   client.once(Events.ClientReady, start)
   return () => {
     stopped = true
     client.off(Events.ClientReady, start)
     stopPolling?.()
-    for(const session of sessions)void session.close().catch(input.onError)
+    void Promise.allSettled([...sessions].map(session=>session.close())).then(()=>renderer.close?.()).catch(input.onError)
   }
 }
