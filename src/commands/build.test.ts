@@ -694,7 +694,7 @@ describe('/build command', () => {
     expect(h.componentId('share')).toBeDefined()
   })
   it.skipIf(!fixtureRenderer || !fixtureOrigin || !fixtureAsset)('delivers actual canonical Vue PNG pixels through the exact handler after a newer export', async () => {
-    const client = loadCanonicalClient({ renderModule: fixtureRenderer!, renderOrigin: fixtureOrigin!, renderAssetPath: fixtureAsset! })
+    const client = await loadCanonicalClient({ renderModule: fixtureRenderer!, renderOrigin: fixtureOrigin!, renderAssetPath: fixtureAsset! })
     const render = vi.fn(client.render)
     const prepare = vi.fn(client.prepare)
     const artwork=await client.gameBackground!('arcade')

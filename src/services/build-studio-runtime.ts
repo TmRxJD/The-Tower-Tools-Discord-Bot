@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { Events, type Client } from 'discord.js'
 import type { BuildCommandRuntime, BuildRenderSession } from '../commands/build'
 import { createBuildShareReservation } from './build-studio-adapter'
@@ -10,14 +11,18 @@ import type { readBuildStudioRuntimeConfig } from './build-studio-runtime-config
 type Config = NonNullable<ReturnType<typeof readBuildStudioRuntimeConfig>>
 type CanonicalClient = Pick<BuildCommandRuntime, 'prepare' | 'render' | 'gameBackground'> & {createSession?():BuildRenderSession;warmup?:BuildRenderSession['warmup'];close?:BuildRenderSession['close']}
 
-export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): CanonicalClient {
+// This project emits CommonJS; a plain TypeScript import() is rewritten to
+// require(). Keep Node's native ESM import for these two trusted resolved files.
+const nativeImport = new Function('specifier','return import(specifier)') as (specifier:string)=>Promise<unknown>
+
+export async function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'renderOrigin' | 'renderAssetPath'>): Promise<CanonicalClient> {
   const require = createRequire(__filename)
   const managed = config.renderModule.endsWith('.json')
-    ? (require('@tmrxjd/platform/build-studio/renderer-integrity') as {
+    ? (await nativeImport(pathToFileURL(require.resolve('@tmrxjd/platform/build-studio/renderer-integrity')).href) as {
       verifyManagedRenderer(root: string, receipt: string): { directory: string; module: string }
     }).verifyManagedRenderer(process.cwd(), config.renderModule)
     : undefined
-  const artifact: unknown = require(managed?.module ?? config.renderModule)
+  const artifact: unknown = await nativeImport(pathToFileURL(managed?.module ?? config.renderModule).href)
   if (!artifact || typeof artifact !== 'object' || !('createStudioRenderer' in artifact)
     || typeof artifact.createStudioRenderer !== 'function') throw new Error('Invalid canonical Build Studio renderer artifact.')
   const client: unknown = artifact.createStudioRenderer({ origin: config.renderOrigin, modulePath: config.renderAssetPath, ...(managed ? { directory: managed.directory } : {}) })
@@ -26,17 +31,17 @@ export function loadCanonicalClient(config: Pick<Config, 'renderModule' | 'rende
   return client as CanonicalClient
 }
 
-export function installBuildStudioRuntime(input: {
+export async function installBuildStudioRuntime(input: {
   client: Client
   config: Config
   onReady: (runtime: BuildCommandRuntime) => void
   onError: () => void
   pollJobs?: boolean
-  loadRenderer?: (config: Config) => CanonicalClient
+  loadRenderer?: (config: Config) => CanonicalClient | Promise<CanonicalClient>
 }) {
   const { config, client } = input
   const guildIds = config.guildIds ?? [config.guildId]
-  const renderer=(input.loadRenderer??loadCanonicalClient)(config)
+  const renderer=await (input.loadRenderer??loadCanonicalClient)(config)
   const {prepare,render,gameBackground}=renderer
   const warmup=renderer.warmup?.().then(()=>true,()=>false)
   const sessions=new Set<BuildRenderSession>()

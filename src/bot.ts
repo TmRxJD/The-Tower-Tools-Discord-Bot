@@ -87,7 +87,7 @@ async function bootstrap() {
     startup.client.persistence = createPersistence();
 
     startup.client.commands.registerMany(commandModules.filter(command => studio || command.data.name !== 'build'));
-    if (studio) stopBuildStudio = installBuildStudioRuntime({
+    if (studio) stopBuildStudio = await installBuildStudioRuntime({
       client, config: studio, onReady: configureBuildCommand,
       onError: () => logger.warn('Build Studio Dev delivery is unavailable.'),
     });
