@@ -3,7 +3,7 @@ import{readFileSync,realpathSync}from'node:fs'
 import{createHash}from'node:crypto'
 import{resolve,relative,isAbsolute}from'node:path'
 import{createRequire}from'node:module'
-const expected='sha512-ucmM1zsGh4j0uzn1YFExdcvk9vki7tYJdbXzP4dQwNakV4pLsf82lQ3nc4cBSl+Zonp5uUVX6gVDeUfZLMUlrA=='
+const expected='sha512-N2R7iHrMgFobtkXHlntDIJZb9Nn9Zhd74nKn7WT2eOH3Jg5rQ6B+aolua/MKJPb1jfo+ZZjm5BCNd3tm1BeJfA=='
 const manifest=JSON.parse(readFileSync('package.json','utf8'))
 assert.equal(manifest.dependencies['@tmrxjd/platform'],'0.2.17')
 assert.equal(manifest.dependencies.thetowersdk,'0.14.4')
@@ -20,8 +20,8 @@ if(process.argv.includes('--installed')){
  assert.equal(JSON.parse(readFileSync(resolve(root,'package.json'),'utf8')).version,'0.2.17')
  const pins={
   '@tmrxjd/platform/tools/build-studio':'02a5fff8098959b15f0afaa67e86bd32afdac0925e20a3d0fdda040e65c9fb81',
-  '@tmrxjd/platform/build-studio/browser':'18f44207570ca3d4f94fff7bfeffe4c8b2a27953c0eb36e2e5ba9aeda17c76f8',
-  '@tmrxjd/platform/build-studio/browser/style.css':'1c55e9f10cec75eaaa8de1dc610286a8abf5a62920041ecdf8b3f03e4462fa58',
+  '@tmrxjd/platform/build-studio/browser':'8cb9a3b2aaf585afa2680069a25076172d3e690c32b3db8ad11a2d7a1847267e',
+  '@tmrxjd/platform/build-studio/browser/style.css':'d23e6bb3a50598501d6a46b2a4addd791edbc6c738da0c0b095b64ca75726612',
   '@tmrxjd/platform/build-studio/renderer':'af9fe59dde295a7ce643376689acba3db250234644557d8a79526853c1c26fcd',
  }
  for(const[name,hash]of Object.entries(pins)){
