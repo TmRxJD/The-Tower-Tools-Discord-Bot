@@ -62,7 +62,7 @@ describe('Build Studio Dev configuration', () => {
       BUILD_STUDIO_RENDERER_MODULE: undefined, BUILD_STUDIO_RENDER_ORIGIN: undefined, BUILD_STUDIO_RENDER_ASSET_PATH: undefined,
     }
     expect(readBuildStudioRuntimeConfig(prodApp, prod)).toMatchObject({
-      guildIds: [env.GUILD_ID, '100000000000000005'],
+      guildIds: [env.GUILD_ID, '100000000000000005'], allInstalledGuilds:true,
       renderModule: resolve('.data/build-studio-renderer/current.json'),
       renderOrigin: 'http://127.0.0.1/',
     })

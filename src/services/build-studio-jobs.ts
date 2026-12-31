@@ -12,6 +12,8 @@ export function createBuildStudioJobHandler(input: {
   backend: BuildStudioFunction
   allowedGuildId?: string
   allowedGuildIds?: readonly string[]
+  allInstalledGuilds?: boolean
+  allowGuild?: (guildId: string | null | undefined) => boolean
   applicationId: string
   siteBaseUrl: string
   functionPreviewUrl?: string
@@ -21,7 +23,7 @@ export function createBuildStudioJobHandler(input: {
   allowDestination?: (destination:string)=>boolean
 }) {
   const now = input.now ?? Date.now
-  if (!input.allowedGuildId && !input.allowedGuildIds?.length) throw new Error('Missing Build Studio guild allowlist.')
+  if ((!input.allowedGuildId && !input.allowedGuildIds?.length) && !(input.allInstalledGuilds && input.allowGuild)) throw new Error('Missing Build Studio guild scope.')
 
   return async (job: StudioDiscordJob): Promise<StudioDiscordResult> => {
     const expires = Date.parse(job.expiresAt)
@@ -41,7 +43,7 @@ export function createBuildStudioJobHandler(input: {
       const choices = await buildServers(input.client, job.discordUserId, input.allowedGuildId, input.allowedGuildIds)
       return { status: 'choices', choices: choices.slice(0, 1000) }
     }
-    if (!request.guildId || !isBuildGuildAllowed(request.guildId, input.allowedGuildId, input.allowedGuildIds)) return { status: 'error', error: 'permissions' }
+    if (!request.guildId || !isBuildGuildAllowed(request.guildId, input.allowedGuildId, input.allowedGuildIds) || input.allowGuild?.(request.guildId) === false) return { status: 'error', error: 'permissions' }
     if (request.action === 'channels') {
       const choices = await buildChannels(input.client, job.discordUserId, request.guildId)
       return { status: 'choices', choices: choices.slice(0, 1000) }

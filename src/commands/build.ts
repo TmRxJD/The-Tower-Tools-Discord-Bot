@@ -56,6 +56,7 @@ export interface BuildCommandRuntime {
   functionPreviewUrl?: string
   allowedGuildId?: string
   allowedGuildIds?: readonly string[]
+  allowGuild?: (guildId: string | null | undefined) => boolean
   /** Resolve only the invoking owner’s authorized latest export. */
   latest?(ownerId: string): Promise<Uint8Array | undefined>
   readUpload?(attachment: Attachment): Promise<Uint8Array>
@@ -85,14 +86,14 @@ export function createBuildCommand(getRuntime: () => BuildCommandRuntime | undef
 
 export async function handleBuildPublicButton(interaction:ButtonInteraction,getRuntime:()=>BuildCommandRuntime|undefined=()=>runtime){
   const action=parseBuildPublicAction(interaction.customId),dependencies=getRuntime()
-  if(!action||!dependencies||!interaction.client.user||interaction.message.author.id!==interaction.client.user.id||!isBuildGuildAllowed(interaction.guildId,dependencies.allowedGuildId,dependencies.allowedGuildIds)||!interaction.guildId||!interaction.channelId){
+  if(!action||!dependencies||!interaction.client.user||interaction.message.author.id!==interaction.client.user.id||!isBuildGuildAllowed(interaction.guildId,dependencies.allowedGuildId,dependencies.allowedGuildIds)||dependencies.allowGuild?.(interaction.guildId)===false||!interaction.guildId||!interaction.channelId){
     await interaction.reply({content:'Build collages are unavailable here.',flags:MessageFlags.Ephemeral});return
   }
   return action.action==='compare'?executeBuildComparison(interaction,dependencies,action.code,buildPublicAttribution(action.sharerId,interaction.message.embeds?.[0],interaction.guildId)):executeBuildEntry(interaction,dependencies,{operation:'create',allowUpload:true})
 }
 
 async function executeBuildEntry(command:BuildEntryInteraction,dependencies:BuildCommandRuntime|undefined,entry:BuildEntry){
-      if (!dependencies || !isBuildGuildAllowed(command.guildId, dependencies.allowedGuildId, dependencies.allowedGuildIds) || !command.guildId || !command.channelId) {
+      if (!dependencies || !isBuildGuildAllowed(command.guildId, dependencies.allowedGuildId, dependencies.allowedGuildIds) || dependencies.allowGuild?.(command.guildId)===false || !command.guildId || !command.channelId) {
         await command.reply({ content: 'Build collages are unavailable here.', flags: MessageFlags.Ephemeral })
         return
       }

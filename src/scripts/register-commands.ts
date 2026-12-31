@@ -4,7 +4,7 @@ import { getAppConfig, loadConfig } from '../config';
 import { validateBotBootstrapConfig } from '../core/bootstrap-contract';
 import { logger } from '../core/logger';
 import { readBuildStudioRuntimeConfig } from '../services/build-studio-runtime-config';
-import { registerBuildGuildCommands } from './register-build-guild-command';
+import { registerBuildGuildCommands, registerBuildGlobalCommand } from './register-build-guild-command';
 import {
   hashCommandPayload,
   commandOptionsMatch,
@@ -85,9 +85,15 @@ async function registerCommands() {
   if (studio && (!options.commandName || options.commandName === 'build')) {
     const desired = body.find(command => command.name === 'build');
     if (!desired) throw new Error('Build Studio command is unavailable.');
-    const guildIds = options.guildId ? [options.guildId] : studio.guildIds;
-    await registerBuildGuildCommands(rest, runtime.clientId, guildIds, desired);
-    console.log('Build Studio guild registration verified; unrelated commands and globals preserved.');
+    if (studio.allInstalledGuilds) {
+      if (options.guildId) throw new Error('Production /build is global; do not register a guild override.');
+      await registerBuildGlobalCommand(rest, runtime.clientId, studio.guildIds, desired);
+      console.log('Build Studio global registration verified; only previous /build guild overrides removed.');
+    } else {
+      const guildIds = options.guildId ? [options.guildId] : studio.guildIds;
+      await registerBuildGuildCommands(rest, runtime.clientId, guildIds, desired);
+      console.log('Build Studio guild registration verified; unrelated commands and globals preserved.');
+    }
     return;
   }
 

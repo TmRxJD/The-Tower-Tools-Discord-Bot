@@ -13,7 +13,7 @@ const guildId = '100000000000000003', channelId = '100000000000000004', threadId
 const end = () => new Date(Date.now() + 120_000).toISOString()
 const config = {
   functionUrl: 'https://functions.example.test/studio', token: 'fixture-token', siteBaseUrl: 'https://tracker.example.test',
-  guildId, guildIds:[guildId], applicationId, deliveryDirectory: 'unused', sdkVersion: '0.14.2-dev.1', renderOrigin: 'http://localhost:9000',
+  guildId, guildIds:[guildId], applicationId, allInstalledGuilds:false, deliveryDirectory: 'unused', sdkVersion: '0.14.2-dev.1', renderOrigin: 'http://localhost:9000',
   renderAssetPath: '/assets/studio.js', renderModule: 'unused', latestExport: undefined,
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUm8AAAAASUVORK5CYII=', 'base64')
@@ -231,6 +231,38 @@ describe('outbound Build Studio delivery', () => {
     release();await vi.waitFor(()=>expect(onReady).toHaveBeenCalledOnce())
     stop();await vi.waitFor(()=>expect(close).toHaveBeenCalledOnce())
     expect(onError).not.toHaveBeenCalled()
+  })
+  it('production enables an ordinary newly installed guild dynamically, and denies missing/unavailable guilds and DMs', async()=>{
+    const h=harness(),onReady=vi.fn(),onError=vi.fn()
+    const emitter=Object.assign(new EventEmitter(),h.client,{isReady:()=>true,application:{id:applicationId}})
+    const stop=await installBuildStudioRuntime({client:emitter as unknown as Client,config:{...config,allInstalledGuilds:true},onReady,onError,pollJobs:false,
+      loadRenderer:()=>({prepare:async snapshot=>snapshot,render:async()=>[]})})
+    emitter.emit(Events.ClientReady)
+    const runtime=onReady.mock.calls[0][0]
+    const ordinary='100000000000000099'
+    expect(runtime.allowedGuildIds).toBeUndefined()
+    expect(runtime.allowGuild(null)).toBe(false)
+    expect(runtime.allowGuild(ordinary)).toBe(false)
+    const source=h.client.guilds.cache.get(guildId)!
+    h.client.guilds.cache.set(ordinary,{...source,id:ordinary,available:true} as unknown as typeof source)
+    expect(runtime.allowGuild(ordinary)).toBe(true)
+    expect(runtime.allowDeliveryDestination(ordinary+'/'+channelId)).toBe(true)
+    h.client.guilds.cache.delete(ordinary)
+    expect(runtime.allowDeliveryDestination(ordinary+'/'+channelId)).toBe(false)
+    expect(onError).not.toHaveBeenCalled()
+    stop()
+  })
+  it('global website picker shows installed ordinary guilds only and rejects a departed guild',async()=>{
+    const h=harness(),ordinary='100000000000000099'
+    const installed=(id:string|null|undefined)=>!!id&&h.client.guilds.cache.get(id)?.available===true
+    const handle=createBuildStudioJobHandler({...config,allInstalledGuilds:true,allowGuild:installed,
+      allowDestination:destination=>installed(destination.split('/')[0]),client:h.client,backend:h.backend,reserve:h.reserve})
+    const source=h.client.guilds.cache.get(guildId)!
+    h.client.guilds.cache.set(ordinary,{...source,id:ordinary,name:'Ordinary',available:true} as unknown as typeof source)
+    expect(await handle({...h.job,request:{action:'guilds',code}})).toEqual({status:'choices',choices:[{id:guildId,title:'Dev'},{id:ordinary,title:'Ordinary'}]})
+    h.client.guilds.cache.delete(ordinary)
+    expect(await handle({...h.job,request:{action:'channels',code,guildId:ordinary}})).toEqual({status:'error',error:'permissions'})
+    expect(h.send).not.toHaveBeenCalled()
   })
   it('installs the canonical runtime only after the isolated Discord application becomes ready', async () => {
     const h = harness()

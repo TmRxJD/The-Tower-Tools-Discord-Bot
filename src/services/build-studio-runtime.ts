@@ -41,6 +41,12 @@ export async function installBuildStudioRuntime(input: {
 }) {
   const { config, client } = input
   const guildIds = config.guildIds ?? [config.guildId]
+  const installed = (id: string | null | undefined) => !!id && client.guilds.cache.get(id)?.available === true
+  // Production follows live installation membership, including newly joined guilds.
+  // Dev remains restricted to the single explicitly configured guild.
+  const scope = config.allInstalledGuilds
+    ? { allowGuild: installed }
+    : { allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}) }
   const renderer=await (input.loadRenderer??loadCanonicalClient)(config)
   const {prepare,render,gameBackground}=renderer
   const warmup=renderer.warmup?.().then(()=>true,()=>false)
@@ -55,17 +61,19 @@ export async function installBuildStudioRuntime(input: {
   const latest = config.latestExport ? createAppwriteLatestBuildExportLoader(config.latestExport) : undefined
   let stopped = false
   const ready = () => !stopped && client.isReady() && client.application?.id === config.applicationId
-    && guildIds.some(id => client.guilds.cache.get(id)?.available === true)
+    && (config.allInstalledGuilds ? [...client.guilds.cache.values()].some(guild => guild.available) : guildIds.some(installed))
   let stopPolling: (() => void) | undefined
   const activate = () => {
     if (!ready()) { input.onError(); return }
     input.onReady({
-      allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
+      ...scope, sdkVersion: config.sdkVersion, siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl,
       latest, listPublished: backend.list, readPublished: backend.read, publishedCover: backend.cover, readPublishedWithCover:backend.readWithCover, readPublic:backend.readPublic, backendForOwner: backend.backendForOwner, reserveDelivery: reserve, prepare, render,gameBackground,createRenderSession,
+      ...(config.allInstalledGuilds ? { allowDeliveryDestination: (destination: string) => installed(destination.split('/')[0]) } : {}),
     })
     if(input.pollJobs===false)return
     const handle = createBuildStudioJobHandler({
-      client, backend, allowedGuildIds: guildIds, ...(guildIds.length === 1 ? { allowedGuildId: config.guildId } : {}), applicationId: config.applicationId,
+      client, backend, ...scope, allInstalledGuilds: config.allInstalledGuilds, applicationId: config.applicationId,
+      ...(config.allInstalledGuilds ? { allowDestination: (destination: string) => installed(destination.split('/')[0]) } : {}),
       siteBaseUrl: config.siteBaseUrl, functionPreviewUrl: config.functionUrl, reserve, ready,
     })
     stopPolling = startBuildStudioJobPoller({ backend, applicationId: config.applicationId, handle, ready, onError: input.onError })

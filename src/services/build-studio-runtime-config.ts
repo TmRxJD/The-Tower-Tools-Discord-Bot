@@ -130,7 +130,7 @@ export function readBuildStudioRuntimeConfig(app: AppConfig, env: NodeJS.Process
   return {
     functionUrl: fn?.href, siteBaseUrl: site.href, token: config.BUILD_STUDIO_FUNCTION_TOKEN,
     ...(sdkOnlyDev ? { sdkOnlyDev } : {}), ...(sdkOnlyProd?{sdkOnlyProd}:{}),
-    guildId: guildIds[0]!, guildIds, applicationId,
+    guildId: guildIds[0]!, guildIds, applicationId, allInstalledGuilds: mode === 'prod',
     renderModule, renderOrigin: renderer.href,
     renderAssetPath,
     deliveryDirectory: config.BUILD_STUDIO_DELIVERY_DIRECTORY, sdkVersion: config.BUILD_STUDIO_SDK_VERSION,
