@@ -86,16 +86,25 @@ describe('isolated Dev normal-session execution transport',()=>{
     expect(reads).toHaveLength(2)
     expect(reads.every(([,body])=>JSON.parse(body).discordUserId===discord)).toBe(true)
   })
-  it('loads one owner-checked selected publication and cover without a redundant pre-fetch owner read',async()=>{
-    sdk.execute.mockImplementation(async(_id,_body,_async,_path,method)=>method==='GET'?completed({url:imageUrl}):completed({share}))
+  it('loads an owner-checked selected publication and exact cover from a single combined Function request',async()=>{
+    sdk.execute.mockResolvedValue(completed({share,imageUrl}))
     const request=vi.fn(async()=>new Response(png,{headers:{'Content-Type':'image/png'}}))
     const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
     expect(await backend.readWithCover(discord,'abc123')).toEqual({share,png})
-    const reads=sdk.execute.mock.calls.filter(([,body])=>body&&JSON.parse(body).action==='bot-read')
-    expect(reads).toHaveLength(2)
-    expect(reads.map(([,body])=>JSON.parse(body).code)).toEqual(['abc123','ABC123'])
-    expect(sdk.execute.mock.calls.filter(([,_,__,___,method])=>method==='GET')).toHaveLength(1)
-    expect(request).toHaveBeenCalledOnce()
+    expect(sdk.execute).toHaveBeenCalledExactlyOnceWith('build-studio-dev-links',JSON.stringify({action:'bot-preview',discordUserId:discord,code:'abc123'}),false,'/','POST',{authorization:'Bearer '+token})
+    expect(request).toHaveBeenCalledExactlyOnceWith(imageUrl,expect.objectContaining({redirect:'error',cache:'no-store'}))
+    expect((request.mock.calls[0] as unknown[])[1]).not.toHaveProperty('headers')
+  })
+  it('does not request a file for a verified code-only preview and rejects a mismatched cover',async()=>{
+    const request=vi.fn()
+    const backend=createBuildStudioFunction({sdkOnlyDev:config,token},request)
+    sdk.execute.mockResolvedValue(completed({share:{...share,pngAvailable:false},imageUrl:null}))
+    expect(await backend.readWithCover(discord,code)).toMatchObject({share:{pngAvailable:false}})
+    sdk.execute.mockResolvedValue(completed({share,imageUrl:null}))
+    await expect(backend.readWithCover(discord,code)).rejects.toThrow('cover unavailable')
+    sdk.execute.mockResolvedValue(completed({share,imageUrl:imageUrl.replace('public-api.example','untrusted.example')}))
+    await expect(backend.readWithCover(discord,code)).rejects.toThrow('Invalid published image address')
+    expect(request).not.toHaveBeenCalled()
   })
   it('resolves short codes case-insensitively but validates the exact stored image ID and legacy spelling',async()=>{
     const storedCode='AbC123',storedShare={...share,code:storedCode}

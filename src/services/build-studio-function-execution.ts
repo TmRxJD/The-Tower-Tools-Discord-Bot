@@ -2,7 +2,7 @@ import { Account, Client, ExecutionMethod, Functions } from 'node-appwrite'
 import { z } from 'zod'
 import { logger } from '../core/logger'
 import { requireStudioGuestTestContext } from './build-studio-guest-test'
-import { BUILD_STUDIO_MAX_RESPONSE_BYTES, buildStudioCodeSchema, buildStudioCommandSchema } from '@tmrxjd/platform/tools/build-studio'
+import { BUILD_STUDIO_MAX_RESPONSE_BYTES, BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES, buildStudioCodeSchema, buildStudioCommandSchema } from '@tmrxjd/platform/tools/build-studio'
 
 type StudioDevExecutionBase = {
   endpoint: string
@@ -18,7 +18,7 @@ export type StudioDevExecutionConfig = StudioDevExecutionBase & (
 const executionSchema = z.object({
   status: z.literal('completed'),
   responseStatusCode: z.number().int().min(200).max(599),
-  responseBody: z.string().max(BUILD_STUDIO_MAX_RESPONSE_BYTES),
+  responseBody: z.string().max(BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES),
 })
 
 async function boundedExecution<T>(operation: Promise<T>): Promise<T> {
@@ -58,7 +58,7 @@ export function createStudioDevExecutionTransport(config: StudioDevExecutionConf
     }).catch(() => { throw new Error('The isolated Dev service session could not be verified.') })
     await identity
   }
-  async function invoke(body: string, path: string, method: ExecutionMethod) {
+  async function invoke(body: string, path: string, method: ExecutionMethod,responseLimit=BUILD_STUDIO_MAX_RESPONSE_BYTES) {
     await verifyIdentity()
     let raw: unknown
     try {
@@ -70,7 +70,7 @@ export function createStudioDevExecutionTransport(config: StudioDevExecutionConf
       throw new Error('Build Studio Dev execution was not confirmed. Do not repeat a share until its state is checked.')
     }
     const parsed = executionSchema.safeParse(raw)
-    if (!parsed.success || Buffer.byteLength(parsed.data.responseBody, 'utf8') > BUILD_STUDIO_MAX_RESPONSE_BYTES) {
+    if (!parsed.success || Buffer.byteLength(parsed.data.responseBody, 'utf8') > responseLimit) {
       throw new Error('Invalid Build Studio Dev execution response.')
     }
     const result = parsed.data
@@ -80,7 +80,7 @@ export function createStudioDevExecutionTransport(config: StudioDevExecutionConf
     command(body: unknown) {
       const parsed = buildStudioCommandSchema.parse(body)
       if (!parsed.action.startsWith('bot-')) throw new Error('The Dev service session is restricted to bot operations.')
-      return invoke(JSON.stringify(parsed), '/', ExecutionMethod.POST)
+      return invoke(JSON.stringify(parsed), '/', ExecutionMethod.POST,parsed.action==='bot-preview'?BUILD_STUDIO_MAX_BOT_PREVIEW_RESPONSE_BYTES:BUILD_STUDIO_MAX_RESPONSE_BYTES)
     },
     imageUrl(code: string) {
       return invoke('', '/s/' + buildStudioCodeSchema.parse(code) + '/image-url', ExecutionMethod.GET)
