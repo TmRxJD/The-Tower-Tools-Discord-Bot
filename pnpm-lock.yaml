@@ -22,8 +22,8 @@ importers:
         specifier: ^0.1.97
         version: 0.1.97
       '@tmrxjd/platform':
-        specifier: 0.2.13
-        version: 0.2.13(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))
+        specifier: 0.2.14
+        version: 0.2.14(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))
       '@tmrxjd/tracker-languages':
         specifier: 0.1.23
         version: 0.1.23
@@ -939,8 +939,8 @@ packages:
   '@techstark/opencv-js@4.9.0-release.3':
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
-  '@tmrxjd/platform@0.2.13':
-    resolution: {integrity: sha512-IxjjhkJ/9awvtPYfw2adHsaQOkkFMy37wVyBog4sTP0XBAS086fzvP0DF9UlTJ9J4I2qYM3EDrgxxfrmMwidyw==}
+  '@tmrxjd/platform@0.2.14':
+    resolution: {integrity: sha512-fEvSgI3A0ZgSwt0tcBF/TmnrS3D3DRfzzaG4Pqe7vUvAClhiHKu11yw6Jq/PmGyYtnCKEBJPamFlZGtHuZkV2g==}
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8
       '@huggingface/transformers': ^3.8.1
@@ -3543,7 +3543,7 @@ snapshots:
   '@techstark/opencv-js@4.9.0-release.3':
     optional: true
 
-  '@tmrxjd/platform@0.2.13(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))':
+  '@tmrxjd/platform@0.2.14(@gutenye/ocr-node@1.4.8)(@huggingface/transformers@3.8.1)(@vue/compiler-dom@3.5.32)(@vue/compiler-sfc@3.5.32)(fake-indexeddb@6.2.5)(hyperformula@3.2.0)(indexeddb-js@0.0.14)(magic-string@0.30.21)(sharp@0.34.5)(sqlite3@5.1.7)(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3))(vuetify@3.11.7(typescript@5.9.3)(vue@3.5.32(typescript@5.9.3)))':
     dependencies:
       '@tmrxjd/tracker-languages': 0.1.23
       thetowersdk: 0.14.4
