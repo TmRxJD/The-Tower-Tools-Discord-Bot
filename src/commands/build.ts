@@ -517,6 +517,8 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
           if(share.pngAvailable&&!image)throw new Error('Build cover unavailable.')
           if(closed||generation!==existingGeneration)return
           existingShare=share
+          const savedTitle=share.snapshot.boards?.[0]?.name?.trim()
+          if(savedTitle)state.choices=state.choices.map(choice=>buildStudioCodesEqual(choice.id,share.code)?{...choice,title:savedTitle+' - '+share.code}:choice)
           state.preview={code:share.code,snapshot:share.snapshot,images:image?[{boardId:'cover',png:image}]:[],previewId:'existing:'+share.code,revision:0}
           show('preview')
         })().catch(()=>{if(generation===existingGeneration){pendingNote='Could not load this build. Try again.';show('existing')}})

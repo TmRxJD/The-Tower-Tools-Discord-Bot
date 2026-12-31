@@ -76,6 +76,8 @@ export async function executeBuildComparison(command:ButtonInteraction,dependenc
     const [current]=await Promise.all([dependencies.readPublished!(actor,value),checkSource?ensureSource():Promise.resolve()])
     if(!alive(current)||!buildStudioCodesEqual(current.code,value))throw Error('Build unavailable')
     owned=current;target=current.snapshot;selectedCode=value;draft=undefined;presets=[];selectedSections=undefined
+    const savedTitle=current.snapshot.boards?.[0]?.name?.trim()
+    if(savedTitle)savedChoices=savedChoices.map(choice=>buildStudioCodesEqual(choice.id,current.code)?{...choice,title:savedTitle+' - '+current.code}:choice)
   }
   async function render(){
     images=[]

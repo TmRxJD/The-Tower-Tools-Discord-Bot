@@ -211,6 +211,7 @@ describe('/build command', () => {
     expect(compare).toHaveBeenCalledExactlyOnceWith(source.snapshot,owned.snapshot,expect.any(Object))
     expect(h.componentId('create-own')).toBeUndefined()
     expect(h.componentLabel('upload')).toBe('Upload Export')
+    expect(h.menuOptions().find(o=>o.default)?.label).toBe('Your saved build - OWN123')
     expect(h.componentLabel('share')).toBe('Share Comparison')
     expect(h.render).not.toHaveBeenCalled()
     expect(h.finalize).not.toHaveBeenCalled()
