@@ -940,7 +940,7 @@ packages:
     resolution: {integrity: sha512-y+KoLLlkXVUHWozYlN1vmMD9TQMPJObqml5nPA5vPWgHtOgm8q5O74UtzM23eayidvmeFX6tF5e2gDdyxcpy3Q==}
 
   '@tmrxjd/platform@0.2.21':
-    resolution: {integrity: sha512-wfApvA7c6ShxkWAGczcZj90Zcp4w8yQXNvLvOrZqIYwDIoOLJC/pXFcPwm4+pZ/CorOCLPIjWque7HjN2FuWVg==}
+    resolution: {integrity: sha512-QskENZoQ2jSejFN1VR8FP0myBQ6xEwSeLLNQsLFLgnjde69/2Zul5dEnsuZF5m58oUCdX2Dzt+CNfjeqCltpTA==, tarball: https://registry.npmjs.org/@tmrxjd/platform/-/platform-0.2.21.tgz}
     peerDependencies:
       '@gutenye/ocr-node': ^1.4.8
       '@huggingface/transformers': ^3.8.1
