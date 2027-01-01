@@ -7,6 +7,7 @@ import {
 } from 'discord.js'
 import {
   buildStudioCodeSchema, normalizeBuildStudioCode, buildStudioSharePageUrl, buildStudioSharePreviewUrl,
+  selectStudioAttachmentImages,
   type StudioDelivery,
   type StudioPreparedPublication,
 } from '@tmrxjd/platform/tools/build-studio'
@@ -86,9 +87,17 @@ export function buildStudioPublicActions(siteBaseUrl:string,code:string,sharerId
     new ButtonBuilder().setURL(buildStudioSharePageUrl(siteBaseUrl,normalized)).setLabel('Go to Website').setStyle(ButtonStyle.Link),
   )
 }
-export function buildStudioDiscordMedia(images: StudioPreparedPublication['images']) {
+/** Conservative request envelope; interaction-specific limits can lower this on every click. */
+export function buildStudioDiscordAttachmentBudget(attachmentSizeLimit?: number) {
+  const fileBytes = attachmentSizeLimit === undefined ? 8 * 1024 * 1024
+    : Number.isSafeInteger(attachmentSizeLimit) && attachmentSizeLimit > 0 ? Math.min(attachmentSizeLimit, 20 * 1024 * 1024) : 0
+  return {fileBytes,totalBytes:Math.max(0,Math.min(fileBytes,24 * 1024 * 1024)-64 * 1024)}
+}
+
+export function buildStudioDiscordMedia(images: StudioPreparedPublication['images'], attachmentSizeLimit?: number) {
   if (images.length > 10) throw new Error('Select ten boards or fewer.')
-  const files = images.map((image, index) => new AttachmentBuilder(Buffer.from(image.png), { name: 'build-' + (index + 1) + '.png' }))
+  const selected = selectStudioAttachmentImages(images, buildStudioDiscordAttachmentBudget(attachmentSizeLimit))
+  const files = selected.map((image, index) => new AttachmentBuilder(Buffer.from(image.png), { name: 'build-' + (index + 1) + '.png' }))
   const embeds = files.map(({ name }) => new EmbedBuilder().setImage('attachment://' + name))
   return { files, embeds }
 }
@@ -132,6 +141,7 @@ export function createBuildDiscordDelivery(input: {
   allowedGuildIds?: readonly string[]
   reserve: StudioDelivery['reserve']
   allowDestination?: (destination: string) => boolean
+  attachmentSizeLimit?: () => number | undefined
 }): StudioDelivery {
   const channelFor = (destination: string) => input.allowDestination?.(destination) === false || !isBuildGuildAllowed(destination.split('/')[0], input.allowedGuildId, input.allowedGuildIds)
     ? null : buildShareContext(input.client, input.ownerId, destination)
@@ -143,7 +153,7 @@ export function createBuildDiscordDelivery(input: {
       if (!context || input.allowDestination?.(destination) === false) throw new Error('Could not send to the destination.')
       const {channel,member}=context
       const url = input.functionPreviewUrl ? buildStudioSharePreviewUrl(input.functionPreviewUrl, share.code) : buildStudioSharePageUrl(input.siteBaseUrl, share.code)
-      const media = buildStudioDiscordMedia(images)
+      const media = buildStudioDiscordMedia(images, input.attachmentSizeLimit?.())
       const first = media.embeds[0] ?? new EmbedBuilder()
       first.setColor(0x27c4db).setTitle(share.snapshot.boards?.[0]?.name ?? 'Build collage').setURL(url)
         .setDescription('Build code: **' + share.code + '**')

@@ -126,7 +126,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
     const name=initialModal||isUpload?options.name??field?.value:renameValue
     const selection=(initialModal?options.preset:editPreset)??preset?.options?.find(x=>x.default)?.value??'current'
     if(isUpload)initialModal=true;else initialModal=false
-    const submitted={customId:modal.custom_id,user:{id:modalActor,username:'Fixture username',globalName:'Fixture global name'},member:{nickname:'Fixture nickname'},guildId,channelId,client,isModalSubmit:()=>true,isButton:()=>false,isStringSelectMenu:()=>false,isUserSelectMenu:()=>false,isRoleSelectMenu:()=>false,isChannelSelectMenu:()=>false,isMentionableSelectMenu:()=>false,isFromMessage:()=>fromMessage,message:{id:message.id},deferUpdate:vi.fn(async()=>{}),reply,editReply,fetchReply:async()=>message,fields:{getTextInputValue:()=>name,getStringSelectValues:()=>[selection],getUploadedFiles:()=>{const file={name:'tool_export.json',size:123};return{size:1,first:()=>file}}}}
+    const submitted={attachmentSizeLimit:options.attachmentLimit?Number(options.attachmentLimit):undefined,customId:modal.custom_id,user:{id:modalActor,username:'Fixture username',globalName:'Fixture global name'},member:{nickname:'Fixture nickname'},guildId,channelId,client,isModalSubmit:()=>true,isButton:()=>false,isStringSelectMenu:()=>false,isUserSelectMenu:()=>false,isRoleSelectMenu:()=>false,isChannelSelectMenu:()=>false,isMentionableSelectMenu:()=>false,isFromMessage:()=>fromMessage,message:{id:message.id},deferUpdate:vi.fn(async()=>{}),reply,editReply,fetchReply:async()=>message,fields:{getTextInputValue:()=>name,getStringSelectValues:()=>[selection],getUploadedFiles:()=>{const file={name:'tool_export.json',size:123};return{size:1,first:()=>file}}}}
     if(!filter(submitted))throw Error('Modal scope failure')
     return submitted
   }
@@ -163,6 +163,7 @@ async function harness(upload?: boolean, overrides?: Partial<BuildCommandRuntime
   function makeComponent(id: string, input?: { actor?: string; message?: string; values?: string[]; force?: boolean }) {
     const select = Boolean(input?.values)
     return {
+      attachmentSizeLimit: options.attachmentLimit?Number(options.attachmentLimit):undefined,
       user: {id:input?.actor??owner,username:'Fixture username',globalName:'Fixture global name'},member:{nickname:'Fixture nickname'},client,reply,editReply,fetchReply:async()=>message,message:{id:input?.message??message.id,author:{id:botId}},
       customId: id, values: input?.values, isButton: () => !select, isStringSelectMenu: () => select,
       isModalSubmit: () => false, deferUpdate: vi.fn(async () => {}), update: editReply, showModal,
@@ -328,7 +329,7 @@ describe('/build command', () => {
     expect(h.edits.at(-1)?.files?.[0].attachment).toEqual(fastPng)
     const latest=preview.mock.calls.at(-1)![0]
     await h.click(h.componentId('share'))
-    expect(render).toHaveBeenCalledExactlyOnceWith(latest,code,[])
+    expect(render).toHaveBeenCalledExactlyOnceWith(latest,code,[],{includeNativePng:true})
     expect(h.finalize.mock.calls[0][0]).toBe(code)
     expect(Buffer.from(h.finalize.mock.calls[0][1]!)).toEqual(png)
     expect(close).toHaveBeenCalledOnce()
@@ -891,4 +892,21 @@ describe('/build command', () => {
       await rm(directory, { recursive: true, force: true })
     }
   })
+})
+
+
+describe('native publication attachment contract',()=>{
+ it.each([20*1024*1024,1_500_000])('uploads only cover to Appwrite and delivers bounded native at %i',async limit=>{
+  const native=Buffer.alloc(2_147_242);png.copy(native)
+  const render=vi.fn(async()=>[{boardId:'main',png,nativePng:native}])
+  const h=await harness(false,{render},{attachmentLimit:String(limit)})
+  expect(render).toHaveBeenCalledWith(expect.anything(),code,expect.any(Array),{includeNativePng:true})
+  const calls=render.mock.calls.length
+  await h.click(h.componentId('share'))
+  expect(render).toHaveBeenCalledTimes(calls)
+  expect(h.finalize.mock.calls[0]?.[0]).toBe(code)
+  expect(Buffer.from(h.finalize.mock.calls[0]![1]!).equals(png)).toBe(true)
+  expect(h.send).toHaveBeenCalledOnce()
+  expect(Buffer.from(h.payload().files![0].attachment as Uint8Array).equals(limit>native.length?native:png)).toBe(true)
+ })
 })

@@ -25,7 +25,7 @@ const data = new SlashCommandBuilder().setName('build').setDescription('Create o
 export type BuildComparisonOptions=import('@tmrxjd/platform/tools/build-studio').StudioComparisonOptions
 export interface BuildRenderSession {
   prepare(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[],options?:{targetSchemaVersion?:4}):Promise<BuildStudioSnapshot>
-  render(snapshot:BuildStudioSnapshot,code?:string,artwork?:StudioArtworkBytes[]):ReturnType<StudioCanonicalRender>
+  render(snapshot:BuildStudioSnapshot,code?:string,artwork?:StudioArtworkBytes[],options?:{includeNativePng?:boolean}):ReturnType<StudioCanonicalRender>
   preview(snapshot:BuildStudioSnapshot,artwork?:StudioArtworkBytes[]):ReturnType<StudioCanonicalRender>
   compare?(left:BuildStudioSnapshot,right:BuildStudioSnapshot,options?:BuildComparisonOptions):ReturnType<StudioCanonicalRender>
   gameBackground?(id:string):Promise<StudioGameArtwork>
@@ -50,7 +50,7 @@ export interface BuildCommandRuntime {
   backendForOwner(ownerId: string, artwork?: StudioArtworkBytes[]): StudioPublicationBackend
   prepare(snapshot: BuildStudioSnapshot, artwork?: StudioArtworkBytes[], options?:{targetSchemaVersion?:4}): Promise<BuildStudioSnapshot>
   createRenderSession?():BuildRenderSession
-  render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[]): ReturnType<StudioCanonicalRender>
+  render(snapshot: BuildStudioSnapshot, code?: string, artwork?: StudioArtworkBytes[], options?:{includeNativePng?:boolean}): ReturnType<StudioCanonicalRender>
   gameBackground?(id: string): Promise<StudioGameArtwork>
   reserveDelivery: StudioDelivery['reserve']
   allowDeliveryDestination?: (destination: string) => boolean
@@ -214,14 +214,15 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
       const platform = await platformPromise
       const savedFactory=(platform as unknown as {createStudioDraftFromSnapshot?:(snapshot:BuildStudioSnapshot)=>Draft}).createStudioDraftFromSnapshot
       let includeImages = true
+      let attachmentSizeLimit = command.attachmentSizeLimit
       let shareStage: 'idle' | 'authorize' | 'reserve' | 'finalize' | 'discord-send' = 'idle'
       const rawBackend = dependencies.backendForOwner(ownerId,artwork)
       const backend: StudioPublicationBackend = { ...rawBackend, async finalize(code, png) { shareStage = 'finalize'; return rawBackend.finalize(code,png) } }
       const publication = platform.createStudioPublicationSession({
-        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? renderer.render(snapshot, code,artwork) : Promise.resolve([]),
+        sessionId, ownerId, expiresAt: Date.now() + TTL, now: Date.now, backend, render: (snapshot, code) => includeImages ? renderer.render(snapshot, code,artwork,{includeNativePng:true}) : Promise.resolve([]),
       })
       const rawDelivery = createBuildDiscordDelivery({
-        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery, allowDestination: dependencies.allowDeliveryDestination,
+        client, ownerId, siteBaseUrl: dependencies.siteBaseUrl, functionPreviewUrl: dependencies.functionPreviewUrl, allowedGuildId: dependencies.allowedGuildId, allowedGuildIds: dependencies.allowedGuildIds, reserve: dependencies.reserveDelivery, allowDestination: dependencies.allowDeliveryDestination, attachmentSizeLimit:()=>attachmentSizeLimit,
       })
       const delivery: StudioDelivery = {
         async authorize(owner,destination) { shareStage = 'authorize'; return rawDelivery.authorize(owner,destination) },
@@ -348,7 +349,7 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
         }
         controls=buildControls('build:'+sessionId+':'+(keepRevision?revision:++revision),{choices,picker,page:state.page,buttons,menus})
         const preview = state.screen === 'preview' ? state.preview : undefined
-        const media = preview ? buildStudioDiscordMedia(preview.images) : undefined
+        const media = preview ? buildStudioDiscordMedia(preview.images, attachmentSizeLimit) : undefined
         const replaceFiles = shownPreviewId !== preview?.previewId
         shownPreviewId = preview?.previewId
         if (preview) {
@@ -564,6 +565,7 @@ async function executeBuildEntry(command:BuildEntryInteraction,dependencies:Buil
           return
         }
         active = true
+        attachmentSizeLimit = component.attachmentSizeLimit ?? attachmentSizeLimit
         let note: string | undefined
         let skipFinalUpdate=false
         const action = component.customId.split(':').pop()
